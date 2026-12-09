@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import time
+import tempfile
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -729,13 +730,18 @@ def make_flow_animation(
     style_axes(ax)
     fig.tight_layout()
 
-    animation = FuncAnimation(
-        fig, update, frames=frames, interval=70, blit=False, repeat=True
-    )
-    output = io.BytesIO()
-    animation.save(output, writer=PillowWriter(fps=14), dpi=82)
-    plt.close(fig)
-    return output.getvalue()
+    try:
+        animation = FuncAnimation(
+            fig, update, frames=frames, interval=70, blit=False, repeat=True
+        )
+        # PillowWriter expects a filesystem path, not an in-memory BytesIO object.
+        # Save to a temporary GIF, read the bytes for Streamlit, then remove it.
+        with tempfile.TemporaryDirectory(prefix="aerolab_animation_") as temp_dir:
+            gif_path = Path(temp_dir) / "predicted_airflow.gif"
+            animation.save(str(gif_path), writer=PillowWriter(fps=14), dpi=82)
+            return gif_path.read_bytes()
+    finally:
+        plt.close(fig)
 
 
 # ------------------------------- Sidebar controls -------------------------------
