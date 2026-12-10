@@ -15,7 +15,7 @@ The project includes **AeroLab Flow Studio**, a Streamlit application that accep
 - Automatically refresh the prediction when the image or operating point changes.
 - View predicted flow speed, pressure coefficient, horizontal velocity and vertical velocity, with streamlines derived from the predicted velocity field.
 - Inspect the 64 × 64 body-mask grid supplied to the model.
-- Generate an experimental particle-tracer animation in the Flow field tab. The animation illustrates particle paths through the steady predicted velocity field; it is not a time-accurate simulation.
+- Generate an experimental particle-tracer animation in the Flow field tab. The animation illustrates particle paths through the steady predicted velocity field.
 - View the image-based NACA fit, its geometric error measures and the corresponding equations.
 
 ### Airfoil geometry estimation
