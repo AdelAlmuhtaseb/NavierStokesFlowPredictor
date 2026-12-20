@@ -12,11 +12,13 @@ from matplotlib.animation import FuncAnimation, PillowWriter
 from matplotlib.collections import LineCollection
 import numpy as np
 import streamlit as st
+import streamlit.components.v1 as components
 import torch
 from PIL import Image
 from scipy import ndimage
 
 from src.models import UNet
+from src.live_flow import live_flow_html
 from src.naca_check import assess_fit
 try:
     from src.naca_infer import predict_naca
@@ -988,12 +990,20 @@ else:
                 "not a new Navier–Stokes CFD solve."
             )
 
-            with st.expander("Animate predicted airflow", expanded=False):
+            with st.expander("Animate predicted airflow", expanded=True):
                 st.caption(
-                    "Generate a looping particle animation from the predicted velocity field. "
-                    "This visualizes the steady model prediction; it is not a time-dependent CFD solve."
+                    "Steady view: particles follow the field predicted by your .pt checkpoint (no time evolution). "
+                    "Time-dependent view: a real Navier–Stokes solver runs live on your shape, so you can watch vortices form."
                 )
-                if st.button("Generate airflow animation", key="generate_appv2_flow_animation"):
+                components.html(
+                    live_flow_html(
+                        fields, mask, conditions[0], conditions[1],
+                        component=st.session_state.get("airfoil_component"),
+                    ),
+                    height=900,
+                )
+                st.caption("Need a file to share? Export the same animation as a GIF:")
+                if st.button("Export airflow GIF", key="generate_appv2_flow_animation"):
                     try:
                         with st.spinner("Advecting particles through the predicted flow field..."):
                             st.session_state["flow_animation_gif"] = make_flow_animation(
