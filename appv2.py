@@ -17,6 +17,11 @@ from PIL import Image
 from scipy import ndimage
 
 from src.models import UNet
+from src.naca_check import assess_fit
+try:
+    from src.naca_infer import predict_naca
+except Exception:  # the learned estimate is optional
+    predict_naca = None
 
 # Keep this coordinate window consistent with src/convert_airfrans.py.
 X_MIN, X_MAX = -0.5, 1.5
@@ -876,10 +881,20 @@ else:
                 st.session_state["airfoil_mask"] = mask
                 st.session_state["airfoil_component"] = component
                 try:
-                    st.session_state["naca_fit"] = estimate_naca_parameters(component)
+                    fit_result = estimate_naca_parameters(component)
+                    st.session_state["naca_fit"] = fit_result
+                    st.session_state["naca_check"] = assess_fit(fit_result)
+                    st.session_state.pop("naca_cnn", None)
+                    if predict_naca is not None:
+                        try:
+                            st.session_state["naca_cnn"] = predict_naca(component)
+                        except Exception:
+                            pass
                     st.session_state.pop("geometry_fit_error", None)
                 except Exception as fit_exc:
                     st.session_state.pop("naca_fit", None)
+                    st.session_state.pop("naca_check", None)
+                    st.session_state.pop("naca_cnn", None)
                     st.session_state["geometry_fit_error"] = str(fit_exc)
 
                 if checkpoint_bytes is None:
@@ -957,6 +972,12 @@ else:
             m2.metric("Inlet velocity", f"{conditions[1]} m/s")
             m3.metric("Inference time", f"{st.session_state.get('inference_ms', 0):.2f} ms")
 
+            check = st.session_state.get("naca_check")
+            if check is not None and check["verdict"] == "reject":
+                st.warning(
+                    "This shape does not look like a NACA four-digit airfoil, and the network was trained only on "
+                    "airfoils. Treat this flow prediction as unreliable."
+                )
             fig = plot_fields(fields, mask)
             st.pyplot(fig)
             plt.close(fig)
@@ -1005,16 +1026,32 @@ else:
             fit = st.session_state["naca_fit"]
             m, p, t = fit["m"], fit["p"], fit["t"]
 
-            if fit["naca_code"]:
+            check = st.session_state.get("naca_check") or assess_fit(fit)
+            if check["verdict"] == "good":
                 st.markdown(
                     f'<div class="designation display">{fit["naca_code"]}</div>'
-                    '<p class="note">Nearest four-digit designation</p>',
+                    '<p class="note">Good match to a NACA four-digit airfoil '
+                    f'(edge error {check["error_pct"]:.2f}% of chord)</p>',
+                    unsafe_allow_html=True,
+                )
+            elif check["verdict"] == "rough":
+                st.markdown(
+                    f'<div class="designation display">{fit["naca_code"]}</div>'
+                    '<p class="note">Rough match: ' + check["reason"] + '.</p>',
                     unsafe_allow_html=True,
                 )
             else:
-                st.info(
-                    "The fitted profile does not map cleanly to a standard positive-camber NACA four-digit designation. "
-                    "The signed camber and thickness estimates are still shown."
+                st.warning(
+                    "This does not look like a NACA four-digit airfoil: " + check["reason"] + ". "
+                    "No equation is shown. The measured camber and thickness below are plain measurements, "
+                    "not a NACA designation."
+                )
+            cnn = st.session_state.get("naca_cnn")
+            if cnn is not None and check["verdict"] != "reject":
+                same = cnn["code"] == fit["naca_code"]
+                st.caption(
+                    f"Neural-network estimate (trained on synthetic NACA images): {cnn['code']} "
+                    + ("- agrees with the geometric fit." if same else "- differs from the geometric fit, which measures the image directly and is the more accurate of the two.")
                 )
 
             p_label = "— (symmetric profile)" if abs(m) < 0.0005 else f"{p * 100:.1f}%"
@@ -1039,32 +1076,33 @@ else:
                 "may not belong exactly to the NACA four-digit family. Lower RMSE means a closer match."
             )
 
-            with st.expander("View generated NACA equations", expanded=False):
-                st.caption("All coordinates are dimensionless and normalized by chord length (x/c).")
-                st.markdown("**Thickness distribution with the estimated thickness parameter**")
-                st.latex(
-                    fr"y_t(x)=5({t:.5f})\left(0.2969\sqrt{{x}}-0.1260x-0.3516x^2+0.2843x^3-0.1015x^4\right)"
-                )
-                st.markdown("**Mean camber line with the estimated camber and position**")
-                if abs(m) < 0.0005:
-                    st.latex(r"y_c(x)=0")
-                else:
+            if check["verdict"] != "reject":
+                with st.expander("View generated NACA equations", expanded=False):
+                    st.caption("All coordinates are dimensionless and normalized by chord length (x/c).")
+                    st.markdown("**Thickness distribution with the estimated thickness parameter**")
                     st.latex(
-                        fr"y_c(x)=\begin{{cases}}"
-                        fr"\dfrac{{{m:.5f}}}{{{p:.4f}^2}}\left(2({p:.4f})x-x^2\right), & 0\leq x\leq {p:.4f}\\[10pt]"
-                        fr"\dfrac{{{m:.5f}}}{{(1-{p:.4f})^2}}\left((1-2({p:.4f}))+2({p:.4f})x-x^2\right), & {p:.4f}<x\leq 1"
-                        fr"\end{{cases}}"
+                        fr"y_t(x)=5({t:.5f})\left(0.2969\sqrt{{x}}-0.1260x-0.3516x^2+0.2843x^3-0.1015x^4\right)"
                     )
-                st.markdown("**Upper and lower surface coordinates**")
-                st.latex(
-                    r"x_u=x-y_t\sin\theta,\quad y_u=y_c+y_t\cos\theta"
-                )
-                st.latex(
-                    r"x_l=x+y_t\sin\theta,\quad y_l=y_c-y_t\cos\theta"
-                )
-                st.latex(
-                    r"\theta=\tan^{-1}\left(\dfrac{dy_c}{dx}\right)"
-                )
+                    st.markdown("**Mean camber line with the estimated camber and position**")
+                    if abs(m) < 0.0005:
+                        st.latex(r"y_c(x)=0")
+                    else:
+                        st.latex(
+                            fr"y_c(x)=\begin{{cases}}"
+                            fr"\dfrac{{{m:.5f}}}{{{p:.4f}^2}}\left(2({p:.4f})x-x^2\right), & 0\leq x\leq {p:.4f}\\[10pt]"
+                            fr"\dfrac{{{m:.5f}}}{{(1-{p:.4f})^2}}\left((1-2({p:.4f}))+2({p:.4f})x-x^2\right), & {p:.4f}<x\leq 1"
+                            fr"\end{{cases}}"
+                        )
+                    st.markdown("**Upper and lower surface coordinates**")
+                    st.latex(
+                        r"x_u=x-y_t\sin\theta,\quad y_u=y_c+y_t\cos\theta"
+                    )
+                    st.latex(
+                        r"x_l=x+y_t\sin\theta,\quad y_l=y_c-y_t\cos\theta"
+                    )
+                    st.latex(
+                        r"\theta=\tan^{-1}\left(\dfrac{dy_c}{dx}\right)"
+                    )
         elif "geometry_fit_error" in st.session_state:
             st.warning(f"Flow prediction can still run, but the NACA shape fit could not be completed: {st.session_state['geometry_fit_error']}")
         else:
