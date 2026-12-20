@@ -30,7 +30,7 @@ button.on{background:var(--accent);color:var(--accent-fg);border-color:var(--acc
 .legend{height:10px;border-radius:5px;margin-top:8px}.lg{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
 </style></head><body>
 <h1>Navier–Stokes Flow Predictor</h1>
-<p class="sub">Your trained U-Net (<code>unet_airfrans_g64_b32_e300.pt</code>) running live in this page. No server involved.</p>
+<p class="sub">Your trained U-Net (<code>unet_airfrans_g64_b32_e300.pt</code>) running live in this page, on a NACA shape or on an image you upload. Nothing leaves your computer.</p>
 <div class="grid">
 <div class="card"><div class="stage"><canvas id="cf" width="640" height="640"></canvas><canvas id="ct" width="640" height="640"></canvas><canvas id="cb" width="640" height="640"></canvas><div class="tag" id="status">Loading model…</div></div>
 <div class="legend" id="leg"></div><div class="lg"><span id="l0"></span><span id="l1"></span></div></div>
@@ -41,6 +41,7 @@ button.on{background:var(--accent);color:var(--accent-fg);border-color:var(--acc
 <label>Max camber <b id="vM"></b></label><input id="M" type="range" min="0" max="6" step="1" value="2">
 <label>Camber position <b id="vP"></b></label><input id="P" type="range" min="2" max="6" step="1" value="4">
 <label>Thickness <b id="vT"></b></label><input id="T" type="range" min="6" max="20" step="1" value="12">
+<div class="row"><button id="up">Upload airfoil image…</button><button id="sl" style="display:none">Use NACA sliders</button></div><input id="file" type="file" accept="image/*" hidden><p class="note" id="imgnote">Upload a dark airfoil silhouette on a light background, side-on with the chord horizontal.</p>
 <div class="row"><button id="bS" class="on">Speed</button><button id="bP">Pressure (Cp)</button></div>
 <div class="stats"><div><small>Inference (in browser)</small><strong id="ms">–</strong></div><div><small>Network</small><strong>U-Net · 1.93 M params</strong></div></div>
 <p class="note">Shown: the model’s steady prediction of u/U∞, v/U∞ and Cp on a 64×64 grid. Particles are tracers moving through that frozen field, not a time-dependent CFD solve. Shapes far outside the AirfRANS training range may be unreliable.</p>
@@ -92,14 +93,14 @@ function cmap(k,t){const s=STOPS[k];t=Math.max(0,Math.min(1,t));for(let i=1;i<s.
 function shape(){const m=+$('M').value/100,p=+$('P').value/10,t=+$('T').value/100;return{m,p,t};}
 function yt(x,t){return 5*t*(.2969*Math.sqrt(x)-.126*x-.3516*x*x+.2843*x**3-.1036*x**4);}
 function yc(x,m,p){return m===0?0:(x<p?m/(p*p)*(2*p*x-x*x):m/((1-p)**2)*(1-2*p+2*p*x-x*x));}
-function buildMask(){const{m,p,t}=shape();for(let j=0;j<G;j++)for(let i=0;i<G;i++){const x=-.5+2*i/(G-1),y=-1+2*j/(G-1);
+function buildMask(){if(custom){mask.set(custom.mask);return;}const{m,p,t}=shape();for(let j=0;j<G;j++)for(let i=0;i<G;i++){const x=-.5+2*i/(G-1),y=-1+2*j/(G-1);
 mask[j*G+i]=(x>=0&&x<=1&&Math.abs(y-yc(x,m,p))<=yt(x,t))?1:0;}}
 function inputs(){const a=$('A').value*Math.PI/180,s=$('S').value/100,x=new Float32Array(4*G*G);
 x.set(mask);x.fill(Math.cos(a),G*G,2*G*G);x.fill(Math.sin(a),2*G*G,3*G*G);x.fill(s,3*G*G,4*G*G);return x;}
 function labels(){const{m,p,t}=shape();$('vA').textContent=$('A').value+'°';$('vS').textContent=$('S').value+' m/s';
 $('vM').textContent=(m*100)+'%';$('vP').textContent=(p*10)/10;$('vT').textContent=Math.round(t*100)+'%';
-$('code').textContent='NACA '+(m*100)+(m===0?0:p*10)+String(Math.round(t*100)).padStart(2,'0');}
-function drawBody(){const{m,p,t}=shape();bc.clearRect(0,0,SZ,SZ);bc.beginPath();const P=(x,y)=>[(x+.5)/2*SZ,(1-y)/2*SZ];
+$('code').textContent=custom?'Your image':'NACA '+(m*100)+(m===0?0:p*10)+String(Math.round(t*100)).padStart(2,'0');}
+function drawBody(){bc.clearRect(0,0,SZ,SZ);if(custom){drawCustom();return;}const{m,p,t}=shape();bc.beginPath();const P=(x,y)=>[(x+.5)/2*SZ,(1-y)/2*SZ];
 for(let k=0;k<=100;k++){const x=k/100,[a,b]=P(x,yc(x,m,p)+yt(x,t));k?bc.lineTo(a,b):bc.moveTo(a,b);}
 for(let k=100;k>=0;k--){const x=k/100,[a,b]=P(x,yc(x,m,p)-yt(x,t));bc.lineTo(a,b);}
 bc.closePath();bc.fillStyle='#f4f7fb';bc.fill();bc.strokeStyle='#8fb4e0';bc.lineWidth=1.5;bc.stroke();}
@@ -116,6 +117,51 @@ for(let k=0;k<n;k++){u[k]=o[k]*sd[0]+mn[0];v[k]=o[n+k]*sd[1]+mn[1];cp[k]=o[2*n+k
 F={u,v,cp};$('ms').textContent=(performance.now()-t0).toFixed(0)+' ms';drawField();$('status').textContent='Live prediction from the .pt weights';
 }while(dirty);busy=false;}
 function schedule(){labels();if(busy){dirty=true;return;}run();}
+let custom=null;
+function morph(a,w,h,dil){const o=new Uint8Array(w*h);for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x,
+n0=a[i],n1=x>0?a[i-1]:0,n2=x<w-1?a[i+1]:0,n3=y>0?a[i-w]:0,n4=y<h-1?a[i+w]:0;o[i]=dil?(n0|n1|n2|n3|n4):(n0&n1&n2&n3&n4);}return o;}
+function silToMask(g,w,h){ // port of image_to_mask() in appv2.py, from a grayscale array
+ if(Math.min(w,h)<24)throw new Error('The image is too small. Please use a larger image.');
+ const b=[];for(let i=0;i<w;i++)b.push(g[i],g[(h-1)*w+i]);for(let j=0;j<h;j++)b.push(g[j*w],g[j*w+w-1]);b.sort((p,q)=>p-q);
+ const bg=(b[b.length/2-1]+b[b.length/2])/2,light=bg>=127,th=light?Math.max(70,bg-35):Math.min(185,bg+35),n=w*h;
+ let c=new Uint8Array(n);for(let i=0;i<n;i++)c[i]=light?(g[i]<th?1:0):(g[i]>th?1:0);
+ c=morph(morph(morph(morph(c,w,h,1),w,h,1),w,h,0),w,h,0);
+ const lab=new Int32Array(n),st=new Int32Array(n);let best=0,bl=0,L=0;
+ for(let s=0;s<n;s++){if(!c[s]||lab[s])continue;L++;let sp=0,cnt=0;st[sp++]=s;lab[s]=L;
+  while(sp){const i=st[--sp],x=i%w;cnt++;
+   if(x>0&&c[i-1]&&!lab[i-1]){lab[i-1]=L;st[sp++]=i-1;}if(x<w-1&&c[i+1]&&!lab[i+1]){lab[i+1]=L;st[sp++]=i+1;}
+   if(i>=w&&c[i-w]&&!lab[i-w]){lab[i-w]=L;st[sp++]=i-w;}if(i<n-w&&c[i+w]&&!lab[i+w]){lab[i+w]=L;st[sp++]=i+w;}}
+  if(cnt>best){best=cnt;bl=L;}}
+ if(!bl)throw new Error('I couldn’t find the airfoil. Use a dark, filled airfoil on a light background.');
+ const comp=new Uint8Array(n);for(let i=0;i<n;i++)comp[i]=lab[i]===bl?1:0;
+ const out=new Uint8Array(n);let sp=0;const seed=i=>{if(!comp[i]&&!out[i]){out[i]=1;st[sp++]=i;}};
+ for(let x=0;x<w;x++){seed(x);seed((h-1)*w+x);}for(let y=0;y<h;y++){seed(y*w);seed(y*w+w-1);}
+ while(sp){const i=st[--sp],x=i%w;if(x>0)seed(i-1);if(x<w-1)seed(i+1);if(i>=w)seed(i-w);if(i<n-w)seed(i+w);}
+ let area=0,x0=w,x1=-1,y0=h,y1=-1;for(let i=0;i<n;i++){comp[i]=out[i]?0:1;if(comp[i]){area++;const x=i%w,y=(i/w)|0;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}}
+ if(area>0.55*n)throw new Error('Too much of the image was detected as foreground. Use a clean airfoil silhouette.');
+ const chord=x1-x0,hp=y1-y0;
+ if(chord<12||hp<2)throw new Error('The detected outline is too small to use.');
+ if(chord/Math.max(hp,1)<1.5)throw new Error('Show the airfoil side-on, with its long chord direction horizontal. Crop away labels and axes.');
+ const mask=new Float32Array(G*G);let s=0;
+ for(let j=0;j<G;j++)for(let i=0;i<G;i++){const px=Math.round(x0+(-.5+2*i/(G-1))*chord),py=Math.round((y0+y1)/2-(-1+2*j/(G-1))*chord);
+  if(px>=0&&py>=0&&px<w&&py<h&&comp[py*w+px]){mask[j*G+i]=1;s++;}}
+ if(s<3)throw new Error('The outline disappeared on the model grid. Try a tighter crop around the airfoil.');
+ return{mask,comp,w,h,x0,y0,y1,chord};}
+function imgToMask(img){const sc=Math.min(1,1000/Math.max(img.width,img.height)),w=Math.round(img.width*sc),h=Math.round(img.height*sc),
+ c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(img,0,0,w,h);
+ const d=x.getImageData(0,0,w,h).data,g=new Uint8Array(w*h);for(let i=0;i<w*h;i++)g[i]=Math.round(.299*d[4*i]+.587*d[4*i+1]+.114*d[4*i+2]);
+ return silToMask(g,w,h);}
+function drawCustom(){const q=custom,s=document.createElement('canvas');s.width=q.w;s.height=q.h;const sx=s.getContext('2d'),id=sx.createImageData(q.w,q.h);
+ for(let i=0;i<q.w*q.h;i++)if(q.comp[i]){id.data[4*i]=244;id.data[4*i+1]=247;id.data[4*i+2]=251;id.data[4*i+3]=255;}
+ sx.putImageData(id,0,0);const k=SZ/(2*q.chord),ym=(q.y0+q.y1)/2;bc.save();bc.setTransform(k,0,0,k,k*(-q.x0+.5*q.chord),k*(-ym+q.chord));bc.imageSmoothingEnabled=true;bc.drawImage(s,0,0);bc.restore();}
+function useSliders(){custom=null;$('sl').style.display='none';$('imgnote').textContent='';for(const id of['M','P','T'])$(id).disabled=false;schedule();}
+$('up').onclick=()=>$('file').click();$('sl').onclick=useSliders;
+$('file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)return;const r=new FileReader();
+ r.onerror=()=>{$('imgnote').textContent='Could not read that file.';};
+ r.onload=()=>{const img=new Image();img.onerror=()=>{$('imgnote').textContent='That file is not an image I can open.';};
+  img.onload=()=>{try{custom=imgToMask(img);$('sl').style.display='';for(const id of['M','P','T'])$(id).disabled=true;
+   $('imgnote').textContent=f.name+': flow predicted for your silhouette. The network was trained on airfoils only, so other shapes give unreliable flow.';schedule();}
+   catch(err){$('imgnote').textContent=err.message;}};img.src=r.result;};r.readAsDataURL(f);};
 // particles
 const N=2200,px=new Float32Array(N),py=new Float32Array(N);
 function seed(i,anywhere){px[i]=anywhere?-.5+Math.random()*2:-.5+Math.random()*.03;py[i]=(Math.random()*2-1)*.75;}
