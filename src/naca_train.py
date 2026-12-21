@@ -38,5 +38,4 @@ if __name__ == '__main__':
         x, y, w = batch(rng, 64); P, S, l = step(P, S, x, y, w, lr, float(k)); ema = float(l) if ema is None else .98*ema + .02*float(l)
         if k % 100 == 0: print(k, round(ema, 4), round(time.time() - t0), 's', flush=True)
     np.savez('state.npz', P={n: np.array(v) for n, v in P.items()}, S={n: (np.array(a), np.array(b)) for n, (a, b) in S.items()}, k=k)
-    np.savez_compressed('naca_net_weights.npz', **{n: np.array(v, dtype=np.float32) for n, v in P.items()})  # what the app loads
     print('saved at step', k)
