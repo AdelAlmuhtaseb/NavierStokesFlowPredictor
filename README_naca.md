@@ -43,3 +43,19 @@ Install: replace `appv2.py` and `src/live_flow.py`. `live_flow_preview.html` is 
 
 ## Put the web page online with GitHub Pages
 `docs/index.html` is the live page (your weights are inside it, about 5 MB). Commit it, then on GitHub: **Settings -> Pages -> Build and deployment -> Source: Deploy from a branch -> Branch: main, folder: /docs -> Save**. After a minute the page is at `https://adelalmuhtaseb.github.io/NavierStokesFlowPredictor/`.
+
+## Benchmark, uncertainty and technical report (new)
+Run from the project folder (Windows CMD; use `python` if `py` is not found). The AirfRANS data must be downloaded first.
+```
+py src\download.py
+py src\run_benchmark.py --tasks full reynolds aoa --seeds 0 1 2 --epochs 100 --base 16
+py src\ensemble_eval.py --checkpoints "results\bench_full_b16_e100_s*.pt" --data data\airfrans_test_g64.npz
+py tools\validate_lift.py
+py tools\ood_disagreement.py
+py src\make_report.py
+```
+* `run_benchmark.py` trains on each task's training split only and evaluates once on its official test split (`full`, plus the extrapolation tasks `reynolds` and `aoa`). It is resumable: re-run the same command and finished runs are skipped. Add `--dry-run` to print the commands without running them. Try `--tasks full --seeds 0` first to see how long one run takes.
+* `src/convert_airfrans.py` now accepts `--task` (default `full`, so the old behaviour and file names are unchanged).
+* `ensemble_eval.py` measures the ensemble's accuracy and whether its spread predicts its error and flags non-airfoil shapes.
+* `make_report.py` writes `REPORT.md` from the files in `results/`. Sections whose results do not exist yet say how to produce them, so the report never contains placeholder numbers.
+* Tested here with the repo's real `train.py` and `evaluate_airfrans_test.py` on synthetic data (plumbing only). The AirfRANS download and conversion could not be run here (no access to the dataset).
