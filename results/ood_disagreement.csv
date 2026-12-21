@@ -1,0 +1,8 @@
+group,n,median_disagreement,p90_disagreement,auroc_vs_airfoils,models=2
+NACA airfoils (typical),60,0.0257,0.0638,nan,
+rectangle,30,0.0675,0.0946,0.874,
+ellipse,30,0.0506,0.0748,0.738,
+diamond,30,0.0676,0.0751,0.851,
+wedge,30,0.0375,0.0586,0.679,
+NACA 0040 (very thick),30,0.0694,0.0902,0.874,
+camber 12% (above 9%),30,0.0861,0.2129,0.948,
