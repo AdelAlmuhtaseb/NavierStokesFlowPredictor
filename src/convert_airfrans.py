@@ -71,6 +71,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Convert AirfRANS official train/test splits without mixing them.")
     ap.add_argument("--root", default="data/Dataset")
     ap.add_argument("--grid", type=int, default=64)
+    ap.add_argument("--task", default="full", choices=["full", "scarce", "reynolds", "aoa"],
+                    help="AirfRANS benchmark task: full/scarce = in-distribution, reynolds/aoa = extrapolation to unseen conditions")
     ap.add_argument("--out-dir", default="data")
     ap.add_argument("--limit", type=int, default=0, help="convert only this many samples from each split")
     ap.add_argument("--combined-out", default="", help="optional legacy combined NPZ output; avoid using it for clean evaluation")
@@ -83,7 +85,7 @@ if __name__ == "__main__":
 
     for train in (True, False):
         split = "train" if train else "test"
-        data, names = af.dataset.load(root=args.root, task="full", train=train)
+        data, names = af.dataset.load(root=args.root, task=args.task, train=train)
         if args.limit:
             data, names = data[:args.limit], names[:args.limit]
 
@@ -102,7 +104,7 @@ if __name__ == "__main__":
             if (k + 1) % 25 == 0 or k + 1 == len(data):
                 print(f"  {split}: {k+1}/{len(data)} ({time.time()-t0:.0f}s elapsed)")
         save_split(
-            Path(args.out_dir) / f"airfrans_{split}_g{G}.npz",
+            Path(args.out_dir) / (f"airfrans_{split}_g{G}.npz" if args.task == "full" else f"airfrans_{args.task}_{split}_g{G}.npz"),
             collected["imgs"], collected["fields"], collected["params"], collected["names"]
         )
         del data
