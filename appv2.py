@@ -18,6 +18,7 @@ from PIL import Image
 from scipy import ndimage
 
 from src.models import UNet
+from src.aero import THIN_AIRFOIL_SLOPE_PER_DEG, lift_coefficient
 from src.live_flow import live_flow_html
 from src.naca_check import assess_fit
 try:
@@ -908,6 +909,7 @@ else:
                 else:
                     loaded = load_model(checkpoint_bytes, checkpoint_hash)
                     fields, inference_ms = predict(mask, alpha_deg, inlet_speed, loaded)
+                    st.session_state["loaded_model"] = loaded
                     st.session_state["airfoil_fields"] = fields
                     st.session_state["inference_ms"] = inference_ms
                     st.session_state["prediction_conditions"] = (alpha_deg, inlet_speed)
@@ -969,10 +971,17 @@ else:
             mask = st.session_state["airfoil_mask"]
             conditions = st.session_state["prediction_conditions"]
 
-            m1, m2, m3 = st.columns(3)
+            m1, m2, m3, m4 = st.columns(4)
             m1.metric("Angle of attack", f"{conditions[0]:.1f}°")
             m2.metric("Inlet velocity", f"{conditions[1]} m/s")
             m3.metric("Inference time", f"{st.session_state.get('inference_ms', 0):.2f} ms")
+            shape_ok = (st.session_state.get("naca_check") or {}).get("verdict") != "reject"
+            m4.metric(
+                "Lift coefficient (est.)",
+                f"{lift_coefficient(fields, mask, conditions[0]):.2f}" if shape_ok else "n/a",
+                help="Integrated from the predicted pressure around the body (pressure forces only). "
+                "In checks on five NACA shapes the lift-curve slope was 83-91% of thin-airfoil theory, so treat it as an estimate.",
+            )
 
             check = st.session_state.get("naca_check")
             if check is not None and check["verdict"] == "reject":
@@ -989,6 +998,44 @@ else:
                 "Streamlines are drawn from the predicted velocity field. This is a neural surrogate prediction, "
                 "not a new Navier–Stokes CFD solve."
             )
+
+            with st.expander("Lift curve: Cl versus angle of attack", expanded=False):
+                st.caption(
+                    "Runs the model at several angles for this shape and inlet speed and integrates the predicted pressure "
+                    "each time. Dashed line: thin-airfoil theory slope (2π per radian), anchored at the model's own Cl at 0°."
+                )
+                loaded_model = st.session_state.get("loaded_model")
+                if not shape_ok:
+                    st.info("Not available: this shape was not recognised as a NACA four-digit airfoil.")
+                elif loaded_model is None:
+                    st.info("Load a checkpoint first.")
+                elif st.button("Compute lift curve (-5° to 15°)", key="lift_curve_button"):
+                    angles = np.arange(-5.0, 15.01, 2.5)
+                    cls = np.array(
+                        [
+                            lift_coefficient(predict(mask, float(a), conditions[1], loaded_model)[0], mask, float(a))
+                            for a in angles
+                        ]
+                    )
+                    cl0 = float(np.interp(0.0, angles, cls))
+                    fig, ax = plt.subplots(figsize=(7, 3.8), facecolor=SURFACE)
+                    ax.plot(angles, cls, "o-", color=BLUE, lw=2, label="Model (integrated Cp)")
+                    ax.plot(angles, cl0 + THIN_AIRFOIL_SLOPE_PER_DEG * angles, "--", color=RED, lw=1.4, label="Thin-airfoil slope")
+                    ax.axhline(0, color=LINE, lw=1)
+                    ax.axvline(0, color=LINE, lw=1)
+                    ax.set_xlabel("Angle of attack (degrees)", color=INK)
+                    ax.set_ylabel("Lift coefficient Cl", color=INK)
+                    ax.grid(alpha=0.3)
+                    ax.legend(facecolor=SURFACE, edgecolor=LINE, labelcolor=INK, fontsize=8)
+                    style_axes(ax)
+                    st.pyplot(fig)
+                    plt.close(fig)
+                    window = (angles >= -4) & (angles <= 8)
+                    slope = float(np.polyfit(angles[window], cls[window], 1)[0])
+                    st.caption(
+                        f"Fitted slope between -4° and 8°: {slope:.3f} per degree, "
+                        f"{slope / THIN_AIRFOIL_SLOPE_PER_DEG * 100:.0f}% of thin-airfoil theory ({THIN_AIRFOIL_SLOPE_PER_DEG:.3f})."
+                    )
 
             with st.expander("Animate predicted airflow", expanded=True):
                 st.caption(

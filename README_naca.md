@@ -34,3 +34,12 @@ Solver checks I ran (Node, same code as the page): stable on NACA 2412/0012/6420
 Limits: the solver runs at Re of about 400 (a laminar/transitional regime), far below the Reynolds numbers of the AirfRANS data the .pt model was trained on, so the two modes show different physics regimes. It is 2D and meant for visualization, not engineering numbers. Inlet speed in m/s does not change the solver (only the angle of attack does).
 
 Install: replace `appv2.py` and `src/live_flow.py`. `live_flow_preview.html` is a sample (NACA 2412, 15 deg) you can double-click to try both modes without Streamlit. The old GIF export is still under "Export airflow GIF".
+
+## Lift coefficient and lift curve (new)
+- `src/aero.py` integrates the model's predicted Cp over every body/fluid face (pressure forces only, no friction drag).
+- Flow field tab: new metric **Lift coefficient (est.)**, and an expander **Lift curve: Cl versus angle of attack** (sweeps -5 to 15 degrees with the loaded checkpoint, compares with the thin-airfoil slope of 2*pi per radian = 0.110 per degree).
+- Checked with the e300 checkpoint on five NACA shapes: lift-curve slope 83-91 % of thin-airfoil theory; symmetric airfoils give Cl = 0 at 0 degrees; Cl(+5) = -Cl(-5) to three digits; more camber gives more lift (0012 < 2412 < 4412). Treat it as an estimate, not a wind-tunnel number.
+- The same readout is on the web page (`docs/index.html`).
+
+## Put the web page online with GitHub Pages
+`docs/index.html` is the live page (your weights are inside it, about 5 MB). Commit it, then on GitHub: **Settings -> Pages -> Build and deployment -> Source: Deploy from a branch -> Branch: main, folder: /docs -> Save**. After a minute the page is at `https://adelalmuhtaseb.github.io/NavierStokesFlowPredictor/`.
