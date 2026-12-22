@@ -1,5 +1,7 @@
 # Navier–Stokes Flow Predictor
 
+[![tests](https://github.com/AdelAlmuhtaseb/NavierStokesFlowPredictor/actions/workflows/tests.yml/badge.svg)](https://github.com/AdelAlmuhtaseb/NavierStokesFlowPredictor/actions/workflows/tests.yml)
+
 A research prototype for predicting **two-dimensional airflow around an airfoil** with a neural-network surrogate trained on the [AirfRANS](https://airfrans.readthedocs.io/) dataset (Reynolds-averaged Navier–Stokes simulations; [arXiv:2212.07564](https://arxiv.org/abs/2212.07564)).
 
 **Live browser demo:** <https://adelalmuhtaseb.github.io/NavierStokesFlowPredictor/> runs the trained network in your browser (no server). Pick a NACA shape or upload an airfoil silhouette, move the angle of attack, and the predicted flow, lift estimate and particle animation update.
@@ -29,6 +31,12 @@ All errors are relative L2 errors on the **official, untouched 200-simulation Ai
 
 ![Lift curves from the trained U-Net](docs/lift_curve.png)
 
+**Where the model is weakest.** Error depends strongly on the angle of attack. In an earlier independent-protocol run of a base-16 U-Net (7.76% mean error on the 200 test simulations), the three-channel error was 12.4% for angles between −5° and 0° and 4.3% between 10° and 15° (Spearman correlation −0.81 between angle and error). Part of this trend may come from the relative metric itself, which divides by the size of the target field and so inflates the error when the flow is nearly symmetric; I have not separated the two effects.
+
+![Test error versus angle of attack](results/error_vs_angle_of_attack.png)
+
+See the [model card](MODEL_CARD.md) for intended use and known limitations.
+
 The full write-up, generated from the files in `results/`, is in [REPORT.md](REPORT.md).
 
 ## Features
@@ -54,7 +62,7 @@ The Shape and equations tab fits a standard NACA four-digit profile to the uploa
 - the nearest NACA four-digit designation when the fitted values map to one; and
 - camber-line and half-thickness fitting RMSE values.
 
-This is a **geometric best-fit calculation performed separately from the U-Net**. A small CNN trained on synthetic NACA silhouettes (`src/naca_train.py`) gives an independent second estimate; it is less accurate than the geometric fit (see `README_naca.md`).
+This is a **geometric best-fit calculation performed separately from the U-Net**. A small CNN trained on synthetic NACA silhouettes (`src/naca_train.py`) gives an independent second estimate; it is less accurate than the geometric fit (see `docs/NACA_NOTES.md`).
 
 **Trust check.** An arbitrary image always has a "closest" NACA shape, so the app measures how far the fitted outline is from the uploaded one (mean edge distance in % of chord). It shows the equation only for a good or rough match and refuses it for shapes that are not NACA four-digit airfoils. On synthetic test images, noisy and tilted NACA airfoils scored 0.21% or better, while rectangles, ellipses, diamonds, wedges, blobs and mirrored airfoils scored 0.85% or worse. The thresholds have not been calibrated on real photographs or scans.
 
@@ -197,6 +205,9 @@ python src/make_report.py
 | `src/naca_check.py`, `src/naca_infer.py`, `src/naca_data.py`, `src/naca_train.py` | NACA fit quality check and the small learned NACA estimator |
 | `src/make_report.py` | Generates `REPORT.md` from `results/` |
 | `tools/` | Reproducible checks: lift validation, disagreement probe, training-split verification |
+| `tests/`, `.github/workflows/tests.yml` | Automated tests (run on every push) |
+| `MODEL_CARD.md` | Intended use, data, metrics and limitations of the model |
+| `docs/NACA_NOTES.md` | Measurements for the NACA fit, shape check and learned NACA estimator |
 | `results/` | Model checkpoints, experiment logs and evaluation output |
 
 ## Dataset
