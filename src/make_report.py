@@ -27,6 +27,23 @@ def benchmark():
                    f"{ms([r['rel_l2_v'] for r in g])} | {ms([r['rel_l2_cp'] for r in g])} | {ms([r['ms_per_sample'] for r in g], pct=False, d=3)} |")
     return "\n".join(out) + f"\n\nMean ± standard deviation over seeds. U-Net base width {b[0]['base']}, {b[0]['epochs']} epochs, trained on the task's training split only.\n"
 
+def deployed():
+    p = R / "e300_test.csv"
+    if not p.exists(): return ""
+    with p.open(newline="") as f: rws = [r for r in csv.reader(f) if r]
+    m = next((r for r in rws if r[0] == "MEAN"), None)
+    if not m: return ""
+    n = sum(1 for r in rws[1:] if r[0] not in ("MEAN", "MEDIAN", "P90")); v = [float(x) * 100 for x in m[1:5]]
+    s = (f"\n### Model used by the app\n`unet_airfrans_g64_b32_e300.pt` (a wider U-Net, base width 32, trained for longer; 300 epochs per its file name), "
+         f"evaluated once on the same {n} official test simulations: mean relative L2 error **{v[3]:.2f}%** (u {v[0]:.2f}%, v {v[1]:.2f}%, Cp {v[2]:.2f}%). "
+         "It differs from the benchmark models above in size and training length, so the two are not a like-for-like comparison.\n\n")
+    c = rows("training_split_check.csv")
+    if not c: s += "Training provenance not checked yet: run `python tools/verify_training_split.py`.\n"
+    elif int(c[0]["matched_first_n"] or 0) > 0: s += (f"Training provenance (verified): the checkpoint's normalisation statistics equal those of the first {c[0]['matched_first_n']} simulations of the official "
+                                                  "training split, so it was trained on those only and never saw a test simulation (`tools/verify_training_split.py`).\n")
+    else: s += "Training provenance could not be verified: the checkpoint does not match any first-N prefix of the official training split, so this number should not be presented as an independent test result.\n"
+    return s
+
 def ensemble():
     e = rows("ensemble_eval.csv")
     if not e: return "Not run yet. After `run_benchmark.py` has trained several seeds:\n\n```\npython src/ensemble_eval.py --checkpoints results/bench_full_b16_e100_s*.pt --data data/airfrans_test_g64.npz\n```\n"
@@ -77,7 +94,7 @@ browser demo wrap the model. The model is steady: it predicts one time-averaged 
 * Loss: mean squared error on normalised outputs, over fluid cells. Optimiser: Adam, cosine learning-rate schedule.
 
 ## 3. Accuracy
-{benchmark()}
+{benchmark()}{deployed()}
 ## 4. Uncertainty: do models know when they are wrong?
 ### 4.1 Ensemble
 {ensemble()}

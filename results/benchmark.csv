@@ -1,0 +1,4 @@
+task,seed,base,epochs,n_train,n_val,n_test,rel_l2_u,rel_l2_v,rel_l2_cp,rel_l2_mean,ms_per_sample,checkpoint
+full,0,16,100,640,160,200,0.013589,0.107612,0.119106,0.080102,4.9680,results/bench_full_b16_e100_s0.pt
+full,1,16,100,640,160,200,0.013398,0.102056,0.111382,0.075612,8.5420,results/bench_full_b16_e100_s1.pt
+full,2,16,100,640,160,200,0.012190,0.100066,0.111690,0.074649,8.2590,results/bench_full_b16_e100_s2.pt

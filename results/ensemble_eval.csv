@@ -1,0 +1,15 @@
+metric,value
+members,3
+test_samples,200
+single_model_mean_rel_l2,0.07678759098052979
+single_model_std_across_members,0.0023765533696860075
+ensemble_mean_rel_l2,0.06679309159517288
+spearman_spread_vs_error,0.8885142128553216
+error_lowest_uncertainty_fifth,0.030230168253183365
+error_highest_uncertainty_fifth,0.1261933296918869
+auroc_flag_rectangle,0.836
+auroc_flag_ellipse,0.753
+auroc_flag_diamond,0.78
+auroc_flag_wedge,0.67
+auroc_flag_NACA 0040 (very thick),0.951
+auroc_flag_camber 12% (above 9%),0.908

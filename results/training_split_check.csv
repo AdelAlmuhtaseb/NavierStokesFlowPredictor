@@ -1,0 +1,2 @@
+checkpoint,recorded_ntrain,train_file_size,matched_first_n,control_last_n_matches
+unet_airfrans_g64_b32_e300.pt,640,800,640,False

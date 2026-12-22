@@ -1,6 +1,6 @@
 # Neural surrogate for airfoil flow: technical report
 
-*Generated 2026-12-21 by `src/make_report.py` from the files in `results/`.*
+*Generated 2026-12-22 by `src/make_report.py` from the files in `results/`.*
 
 ## 1. What this project is
 A U-Net trained on the AirfRANS benchmark (Reynolds-averaged Navier–Stokes simulations of flow around airfoils; arXiv:2212.07564)
@@ -19,20 +19,39 @@ browser demo wrap the model. The model is steady: it predicts one time-averaged 
 * Loss: mean squared error on normalised outputs, over fluid cells. Optimiser: Adam, cosine learning-rate schedule.
 
 ## 3. Accuracy
-Not run yet. Reproduce with one command (needs the AirfRANS data; training takes a while):
+| Task | Seeds | Test sims | Relative L2, mean of u, v, Cp (%) | u (%) | v (%) | Cp (%) | Inference (ms/sample, batched) |
+|---|---|---|---|---|---|---|---|
+| full | 3 | 200 | 7.68 ± 0.29 | 1.31 ± 0.08 | 10.32 ± 0.39 | 11.41 ± 0.44 | 7.256 ± 1.987 |
 
-```
-python src/run_benchmark.py --tasks full reynolds aoa --seeds 0 1 2 --epochs 100 --base 16
-python src/make_report.py
-```
+Mean ± standard deviation over seeds. U-Net base width 16, 100 epochs, trained on the task's training split only.
+
+### Model used by the app
+`unet_airfrans_g64_b32_e300.pt` (a wider U-Net, base width 32, trained for longer; 300 epochs per its file name), evaluated once on the same 200 official test simulations: mean relative L2 error **5.02%** (u 1.01%, v 6.53%, Cp 7.52%). It differs from the benchmark models above in size and training length, so the two are not a like-for-like comparison.
+
+Training provenance (verified): the checkpoint's normalisation statistics equal those of the first 640 simulations of the official training split, so it was trained on those only and never saw a test simulation (`tools/verify_training_split.py`).
 
 ## 4. Uncertainty: do models know when they are wrong?
 ### 4.1 Ensemble
-Not run yet. After `run_benchmark.py` has trained several seeds:
+3 members, 200 test simulations.
 
-```
-python src/ensemble_eval.py --checkpoints results/bench_full_b16_e100_s*.pt --data data/airfrans_test_g64.npz
-```
+| Quantity | Value |
+|---|---|
+| Mean relative L2, single member (%) | 7.68 |
+| Mean relative L2, ensemble mean (%) | 6.68 |
+| Spearman correlation, ensemble spread vs error | 0.89 |
+| Error in the most certain fifth of cases (%) | 3.02 |
+| Error in the least certain fifth of cases (%) | 12.62 |
+
+AUROC for flagging out-of-distribution shapes by ensemble spread (0.5 = chance, 1 = perfect):
+
+| Shape | AUROC |
+|---|---|
+| rectangle | 0.84 |
+| ellipse | 0.75 |
+| diamond | 0.78 |
+| wedge | 0.67 |
+| NACA 0040 (very thick) | 0.95 |
+| camber 12% (above 9%) | 0.91 |
 
 ### 4.2 Disagreement probe on unfamiliar shapes
 Disagreement between 2 checkpoints (std across models over fluid cells, relative to the predicted field's spread), on ordinary NACA four-digit airfoils versus shapes the network was not trained on.
