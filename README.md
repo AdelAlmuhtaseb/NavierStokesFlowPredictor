@@ -1,10 +1,35 @@
 # Navier–Stokes Flow Predictor
 
-A research prototype for predicting **two-dimensional airflow around an airfoil** with a neural-network surrogate trained on the [AirfRANS](https://airfrans.readthedocs.io/) dataset. AirfRANS contains Reynolds-averaged Navier–Stokes (RANS) simulation data.
+A research prototype for predicting **two-dimensional airflow around an airfoil** with a neural-network surrogate trained on the [AirfRANS](https://airfrans.readthedocs.io/) dataset (Reynolds-averaged Navier–Stokes simulations; [arXiv:2212.07564](https://arxiv.org/abs/2212.07564)).
 
-The project includes **AeroLab Flow Studio**, a Streamlit application that accepts an airfoil silhouette and an operating point, then displays predicted velocity and pressure fields. It also estimates an equivalent NACA four-digit geometry from the uploaded outline.
+**Live browser demo:** <https://adelalmuhtaseb.github.io/NavierStokesFlowPredictor/> runs the trained network in your browser (no server). Pick a NACA shape or upload an airfoil silhouette, move the angle of attack, and the predicted flow, lift estimate and particle animation update.
 
-> **Scientific scope:** the U-Net predicts fields learned from precomputed CFD examples. It does not run a new Navier–Stokes solver for each upload, and its particle animation is a visualization of the predicted steady velocity field rather than an unsteady CFD simulation.
+The project also includes **AeroLab Flow Studio**, a Streamlit application that accepts an airfoil silhouette and an operating point, then displays predicted velocity and pressure fields, an estimated lift coefficient and a NACA four-digit fit of the uploaded outline.
+
+> **Scientific scope:** the U-Net predicts fields learned from precomputed CFD examples. It does not run a Navier–Stokes solver for each upload, and its main particle animation visualizes the predicted *steady* velocity field. The app also has a separate, optional **time-dependent mode** that runs a small lattice-Boltzmann solver in the browser on your shape. That mode does **not** use the trained network, runs at a much lower Reynolds number (about 400) than the benchmark data, and is meant for visualization, not engineering numbers.
+
+## Results at a glance
+
+All errors are relative L2 errors on the **official, untouched 200-simulation AirfRANS test split** (the `full` task), averaged over simulations and over the three outputs.
+
+| Model | Mean relative L2 | u/U∞ | v/U∞ | Cp |
+|---|---|---|---|---|
+| **App model**: U-Net, base width 32, 300 epochs, 1.93 M parameters | **5.02%** | 1.01% | 6.53% | 7.52% |
+| Benchmark: U-Net, base width 16, 100 epochs, 0.48 M parameters (mean ± std over 3 seeds) | 7.68 ± 0.29% | 1.31 ± 0.08% | 10.32 ± 0.39% | 11.41 ± 0.44% |
+| Ensemble of the three benchmark seeds | 6.68% | | | |
+
+* Prediction takes about 5–9 ms per airfoil on a laptop CPU (whole test batch divided by the number of samples; varies from run to run).
+* **Training data was verified, not assumed.** `tools/verify_training_split.py` recomputes the normalisation statistics stored in a checkpoint and shows that the app model was trained on exactly the first 640 simulations of the official training split, so it never saw a test simulation. (How the 300-epoch, base-32 configuration was chosen is not documented, so the three-seed benchmark, which follows the protocol below exactly, is the cleaner estimate of generalisation.)
+* Relative L2 error is an **error metric**, not an accuracy percentage. u/U∞ is close to 1 almost everywhere, so its relative error is small by construction; v/U∞ and Cp are the more demanding channels.
+* **Not yet evaluated:** the extrapolation tasks `reynolds` and `aoa` (unseen Reynolds numbers and angles of attack). `src/run_benchmark.py` supports them.
+
+**Does the model know when it is wrong?** In the three-model ensemble the spread between members tracks the true error (Spearman correlation 0.89 over the test set): the error was 3.0% in the most confident fifth of test cases and 12.6% in the least confident fifth. Using the spread to flag shapes the model was not trained on works only moderately (AUROC between 0.67 and 0.95 depending on the shape).
+
+**Physical sanity check.** Integrating the predicted pressure around the body gives a lift coefficient. Across five NACA shapes the lift-curve slope is 83–91% of thin-airfoil theory (0.110 per degree), symmetric airfoils give zero lift at 0°, and more camber gives more lift. This counts pressure forces only (no friction drag).
+
+![Lift curves from the trained U-Net](docs/lift_curve.png)
+
+The full write-up, generated from the files in `results/`, is in [REPORT.md](REPORT.md).
 
 ## Features
 
@@ -14,8 +39,9 @@ The project includes **AeroLab Flow Studio**, a Streamlit application that accep
 - Set the angle of attack (−10° to 20°) and inlet speed (10–100 m/s).
 - Automatically refresh the prediction when the image or operating point changes.
 - View predicted flow speed, pressure coefficient, horizontal velocity and vertical velocity, with streamlines derived from the predicted velocity field.
+- See an **estimated lift coefficient** for the shape, and compute a **lift curve** (Cl versus angle of attack) next to the thin-airfoil slope.
 - Inspect the 64 × 64 body-mask grid supplied to the model.
-- Generate an experimental particle-tracer animation in the Flow field tab. The animation illustrates particle paths through the steady predicted velocity field.
+- Watch a **live particle animation** with two modes: the *steady prediction* from the trained network, or the optional *time-dependent solver* described above, where vortices form and shed.
 - View the image-based NACA fit, its geometric error measures and the corresponding equations.
 
 ### Airfoil geometry estimation
@@ -28,7 +54,9 @@ The Shape and equations tab fits a standard NACA four-digit profile to the uploa
 - the nearest NACA four-digit designation when the fitted values map to one; and
 - camber-line and half-thickness fitting RMSE values.
 
-This is a **geometric best-fit calculation performed separately from the U-Net**. It is not a neural-network prediction of the NACA parameters. An arbitrary airfoil may not belong to the NACA four-digit family, so the reported designation and parameters are approximations.
+This is a **geometric best-fit calculation performed separately from the U-Net**. A small CNN trained on synthetic NACA silhouettes (`src/naca_train.py`) gives an independent second estimate; it is less accurate than the geometric fit (see `README_naca.md`).
+
+**Trust check.** An arbitrary image always has a "closest" NACA shape, so the app measures how far the fitted outline is from the uploaded one (mean edge distance in % of chord). It shows the equation only for a good or rough match and refuses it for shapes that are not NACA four-digit airfoils. On synthetic test images, noisy and tilted NACA airfoils scored 0.21% or better, while rectangles, ellipses, diamonds, wedges, blobs and mirrored airfoils scored 0.85% or worse. The thresholds have not been calibrated on real photographs or scans.
 
 ## How the flow model works
 
@@ -66,6 +94,8 @@ cd NavierStokesFlowPredictor
 python -m pip install -r requirements.txt
 ```
 
+On Windows you can use `py` instead of `python`.
+
 ### 2. Run AeroLab
 
 ```bash
@@ -84,12 +114,6 @@ The app looks for the preferred checkpoint and then the fallback checkpoint in t
 
 The repository includes scripts for downloading AirfRANS, converting its official splits, training a U-Net or FNO model, and evaluating a saved U-Net checkpoint.
 
-Install the project requirements first:
-
-```bash
-python -m pip install -r requirements.txt
-```
-
 ### 1. Download AirfRANS
 
 ```bash
@@ -107,7 +131,7 @@ This creates:
 - `data/airfrans_train_g64.npz` — the official 800-simulation training split;
 - `data/airfrans_test_g64.npz` — the official 200-simulation test split.
 
-The converter keeps these files separate by default. Do not combine the official splits when reporting an independent test result.
+The converter keeps these files separate by default. Do not combine the official splits when reporting an independent test result. Add `--task reynolds` or `--task aoa` to convert the extrapolation tasks (the files are then named `airfrans_<task>_train_g64.npz` and `airfrans_<task>_test_g64.npz`).
 
 ### 3. Train using only the official training split
 
@@ -131,14 +155,27 @@ The evaluator reports per-simulation relative L2 errors over fluid cells for u/U
 results/airfrans_independent_test.csv
 ```
 
-Use these metrics with the exact checkpoint and test protocol that produced them. Relative L2 error is an **error metric**, not an accuracy percentage. The earlier 7.14% result came from a workflow that used the official test cases for validation during training; it should be treated as a validation result, not an independent test result.
+Use these metrics with the exact checkpoint and test protocol that produced them. An earlier 7.14% figure came from a workflow that used the official test cases for validation during training; it is a validation result, not an independent test result, and the numbers above replace it.
+
+### 5. Reproduce the benchmark, ensemble and report in a few commands
+
+```bash
+python src/run_benchmark.py --tasks full --seeds 0 1 2 --epochs 100 --base 16
+python src/ensemble_eval.py --checkpoints "results/bench_full_b16_e100_s*.pt" --data data/airfrans_test_g64.npz
+python tools/validate_lift.py
+python tools/ood_disagreement.py
+python tools/verify_training_split.py
+python src/make_report.py
+```
+
+`run_benchmark.py` is resumable and also accepts `--tasks reynolds aoa` for the extrapolation tests. `make_report.py` writes `REPORT.md` from the result files only, so no number in the report is typed by hand.
 
 ## Limitations and responsible interpretation
 
 - The model predicts **2D** fields on a fixed 64 × 64 grid; it does not model a full three-dimensional flow.
-- Predictions are learned from the coverage and assumptions of the AirfRANS training data. Results for geometries or operating conditions outside that coverage may be unreliable.
-- The app does not directly calculate lift, drag, stall angle, or structural stability.
-- The particle animation visualizes paths through one predicted steady velocity field. It does not represent transient vortex shedding or solve the time-dependent Navier–Stokes equations.
+- Predictions are learned from the coverage and assumptions of the AirfRANS training data. Results for geometries or operating conditions outside that coverage may be unreliable, and the network still returns a confident-looking field for them.
+- The lift coefficient is an estimate from the predicted pressure on a coarse grid (pressure forces only). The app does not calculate drag, stall angle, or structural stability.
+- The network is steady: it has no notion of time. The steady particle animation visualizes paths through one predicted velocity field. The optional time-dependent mode shows vortex shedding, but it comes from a separate low-Reynolds-number solver, not from the network.
 - NACA parameters are estimated from the uploaded image and depend on image quality, orientation, scale and how closely the geometry resembles a NACA four-digit profile.
 - Inference time depends on the device and software environment; compare timings only under clearly stated conditions.
 
@@ -147,11 +184,19 @@ Use these metrics with the exact checkpoint and test protocol that produced them
 | Path | Purpose |
 |---|---|
 | `appv2.py` | AeroLab Streamlit application |
+| `docs/index.html` | Browser demo (the trained network in JavaScript; served by GitHub Pages) |
 | `src/models.py` | U-Net and Fourier Neural Operator definitions |
 | `src/download.py` | AirfRANS dataset download |
-| `src/convert_airfrans.py` | Conversion of official AirfRANS train/test splits to 64 × 64 grids |
+| `src/convert_airfrans.py` | Conversion of official AirfRANS splits to 64 × 64 grids (`--task` selects the benchmark task) |
 | `src/train.py` | Model training and validation |
 | `src/evaluate_airfrans_test.py` | Independent evaluation on the official test split |
+| `src/run_benchmark.py` | Resumable benchmark over tasks and seeds |
+| `src/ensemble_eval.py` | Ensemble accuracy and uncertainty |
+| `src/aero.py` | Lift coefficient from the predicted pressure |
+| `src/live_flow.py` | Live particle animation and the optional time-dependent solver |
+| `src/naca_check.py`, `src/naca_infer.py`, `src/naca_data.py`, `src/naca_train.py` | NACA fit quality check and the small learned NACA estimator |
+| `src/make_report.py` | Generates `REPORT.md` from `results/` |
+| `tools/` | Reproducible checks: lift validation, disagreement probe, training-split verification |
 | `results/` | Model checkpoints, experiment logs and evaluation output |
 
 ## Dataset
