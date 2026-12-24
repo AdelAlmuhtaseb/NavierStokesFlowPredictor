@@ -7,3 +7,15 @@ unet,airfrans_g64,800,0.001,100,32,0,cosine,16,0.0714,0.0130,0.0952,0.1062,,,,,6
 unet,airfrans_train_g64,640,0.001,100,32,0,cosine,16,0.0797,0.0126,0.1083,0.1182,,,,,1006,bench_full_b16_e100_s0
 unet,airfrans_train_g64,640,0.001,100,32,1,cosine,16,0.0764,0.0126,0.1036,0.1130,,,,,1254,bench_full_b16_e100_s1
 unet,airfrans_train_g64,640,0.001,100,32,2,cosine,16,0.0744,0.0114,0.0999,0.1118,,,,,1579,bench_full_b16_e100_s2
+unet,airfrans_train_g64,640,0.001,100,32,0,cosine,16,0.0811,0.0132,0.1030,0.1270,,,,,1369,bench_full_b16_e100_div1_s0
+unet,airfrans_train_g64,640,0.001,100,32,1,cosine,16,0.0767,0.0128,0.1013,0.1160,,,,,887,bench_full_b16_e100_div1_s1
+unet,airfrans_train_g64,640,0.001,100,32,2,cosine,16,0.0694,0.0119,0.0900,0.1061,,,,,966,bench_full_b16_e100_div1_s2
+unet,airfrans_train_g64,640,0.001,100,32,0,cosine,16,0.0758,0.0140,0.0977,0.1157,,,,,964,bench_full_b16_e100_div10_s0
+unet,airfrans_reynolds_train_g64,403,0.001,100,32,0,cosine,16,0.0969,0.0160,0.1312,0.1434,,,,,702,bench_reynolds_b16_e100_s0
+unet,airfrans_aoa_train_g64,643,0.001,100,32,0,cosine,16,0.0777,0.0125,0.1083,0.1123,,,,,975,bench_aoa_b16_e100_s0
+unet,airfrans_reynolds_train_g64,403,0.001,100,32,0,cosine,16,0.0943,0.0166,0.1217,0.1447,,,,,659,bench_reynolds_b16_e100_div1_s0
+unet,airfrans_aoa_train_g64,643,0.001,100,32,0,cosine,16,0.0756,0.0125,0.1048,0.1096,,,,,1194,bench_aoa_b16_e100_div1_s0
+unet,airfrans_reynolds_train_g64,403,0.001,100,32,1,cosine,16,0.0896,0.0141,0.1218,0.1330,,,,,708,bench_reynolds_b16_e100_s1
+unet,airfrans_reynolds_train_g64,403,0.001,100,32,2,cosine,16,0.0990,0.0158,0.1328,0.1485,,,,,694,bench_reynolds_b16_e100_s2
+unet,airfrans_aoa_train_g64,643,0.001,100,32,1,cosine,16,0.0711,0.0120,0.0998,0.1017,,,,,1285,bench_aoa_b16_e100_s1
+unet,airfrans_aoa_train_g64,643,0.001,100,32,2,cosine,16,0.0684,0.0111,0.0942,0.0999,,,,,1140,bench_aoa_b16_e100_s2

@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from models import UNet, FNO
+from physics import divergence_penalty
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--model", default="unet", choices=["unet", "fno"])
@@ -18,6 +19,8 @@ ap.add_argument("--sched", default="none", choices=["none", "cosine"],
                 help="learning-rate schedule: none = constant, cosine = smooth decay to one hundredth of the start value")
 ap.add_argument("--base", type=int, default=16, help="U-Net width (channels in the first level)")
 ap.add_argument("--test", default="", help="optional extra data file, used only for one final test error")
+ap.add_argument("--div-weight", type=float, default=0.0,
+                help="weight of a discrete incompressibility (zero-divergence) penalty on the predicted velocity; 0 = off")
 ap.add_argument("--name", default="", help="name of the saved model file, so nothing gets overwritten")
 args = ap.parse_args()
 
@@ -40,6 +43,9 @@ if args.ntrain:
 Xva, Yva = X[ntr_all:].to(dev), Y[ntr_all:].to(dev)
 in_ch, out_ch = X.shape[1], Y.shape[1]
 print("train samples:", len(Xtr), "| validation samples:", len(Xva))
+cell = 2.0 / (X.shape[-1] - 1)   # grid spacing in chord lengths (x and y both span 2 units)
+if args.div_weight > 0:
+    print("incompressibility penalty weight:", args.div_weight)
 
 # channel 0 of the input is the body mask, so fluid = 1 - mask.
 # Normalise every output channel with its mean and std over fluid points of the training set.
@@ -77,7 +83,10 @@ for epoch in range(args.epochs):
         idx = perm[i:i + args.batch]
         xb, yb = Xtr[idx].to(dev), ((Ytr[idx] - mean) / std).to(dev)
         fl = 1 - xb[:, :1]
-        loss = (((model(xb) - yb) ** 2) * fl).sum() / (fl.sum() * out_ch)
+        pred_b = model(xb)
+        loss = (((pred_b - yb) ** 2) * fl).sum() / (fl.sum() * out_ch)
+        if args.div_weight > 0:
+            loss = loss + args.div_weight * divergence_penalty(pred_b, fl, mean_d, std_d, cell)
         opt.zero_grad()
         loss.backward()
         opt.step()
@@ -109,7 +118,7 @@ if args.test:
 Path("results").mkdir(exist_ok=True)
 tag = f"_n{args.ntrain}" if args.ntrain else ""
 path = f"results/{args.name}.pt" if args.name else f"results/{args.model}_{Path(args.data).stem}{tag}.pt"
-torch.save(dict(state=model.state_dict(), mean=mean, std=std, in_ch=in_ch, out_ch=out_ch,
+torch.save(dict(state=model.state_dict(), mean=mean, std=std, in_ch=in_ch, out_ch=out_ch, div_weight=args.div_weight,
                 lr=args.lr, ntrain=len(Xtr), base=args.base, sched=args.sched, epochs=args.epochs), path)
 print("saved", path)
 

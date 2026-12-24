@@ -21,11 +21,13 @@ def benchmark():
         return ("Not run yet. Reproduce with one command (needs the AirfRANS data; training takes a while):\n\n```\n"
                 "python src/run_benchmark.py --tasks full reynolds aoa --seeds 0 1 2 --epochs 100 --base 16\npython src/make_report.py\n```\n")
     out = ["| Task | Seeds | Test sims | Relative L2, mean of u, v, Cp (%) | u (%) | v (%) | Cp (%) | Inference (ms/sample, batched) |", "|---|---|---|---|---|---|---|---|"]
-    for t in dict.fromkeys(r["task"] for r in b):
-        g = [r for r in b if r["task"] == t]
-        out.append(f"| {t} | {len(g)} | {g[0]['n_test']} | {ms([r['rel_l2_mean'] for r in g])} | {ms([r['rel_l2_u'] for r in g])} | "
+    keyf = lambda r: (r["task"], float(r.get("div_weight") or 0))
+    for t, dv in dict.fromkeys(keyf(r) for r in b):
+        g = [r for r in b if keyf(r) == (t, dv)]
+        out.append(f"| {t if dv == 0 else f'{t}, divergence penalty {dv:g}'} | {len(g)} | {g[0]['n_test']} | {ms([r['rel_l2_mean'] for r in g])} | {ms([r['rel_l2_u'] for r in g])} | "
                    f"{ms([r['rel_l2_v'] for r in g])} | {ms([r['rel_l2_cp'] for r in g])} | {ms([r['ms_per_sample'] for r in g], pct=False, d=3)} |")
-    return "\n".join(out) + f"\n\nMean ± standard deviation over seeds. U-Net base width {b[0]['base']}, {b[0]['epochs']} epochs, trained on the task's training split only.\n"
+    cfg = ", ".join(sorted({f"base width {r['base']} / {r['epochs']} epochs" for r in b}))
+    return "\n".join(out) + f"\n\nMean ± standard deviation over seeds. U-Net configurations: {cfg}. Each model is trained on its task's training split only.\n"
 
 def deployed():
     p = R / "e300_test.csv"
@@ -65,6 +67,15 @@ def ood():
     return (f"Disagreement between {nm} checkpoints (std across models over fluid cells, relative to the predicted field's spread), "
             "on ordinary NACA four-digit airfoils versus shapes the network was not trained on.\n\n" + t + "\n")
 
+def physics():
+    p = rows("divergence_check.csv")
+    if not p: return "Not run yet: `python tools/divergence_check.py --data data/airfrans_test_g64.npz --checkpoints \"results/bench_full_b16_e100_s*.pt\"`.\n"
+    t = "| Source | Mean abs(cell × divergence) | Relative divergence |\n|---|---|---|\n"
+    t += "\n".join(f"| {r['source']} | {float(r['mean_abs_cell_divergence']):.5f} | {float(r['relative_divergence']):.3f} |" for r in p)
+    return ("Incompressible flow has zero velocity divergence. Relative divergence = mean |du/dx + dv/dy| divided by mean (|du/dx| + |dv/dy|) over "
+            "fluid cells away from the body: 0 means the two velocity gradients cancel perfectly, 1 means they are as unbalanced as a pure source or sink. "
+            "The first row is the grid-interpolated ground truth itself, which is the floor to compare against.\n\n" + t + "\n")
+
 def lift():
     l = rows("lift_validation.csv")
     if not l: return "Not run yet: `python tools/validate_lift.py`.\n"
@@ -100,8 +111,11 @@ browser demo wrap the model. The model is steady: it predicts one time-averaged 
 {ensemble()}
 ### 4.2 Disagreement probe on unfamiliar shapes
 {ood()}
-## 5. Physical sanity check: lift
+## 5. Physical sanity checks
+### 5.1 Lift
 {lift()}
+### 5.2 Incompressibility (zero velocity divergence)
+{physics()}
 ## 6. Application
 * Streamlit app (`appv2.py`): upload an airfoil image, get the predicted fields, an estimated lift coefficient and a lift curve,
   a live particle animation, and a NACA four-digit equation fitted to the outline. A fit-quality check refuses to show an

@@ -1,6 +1,6 @@
 # Neural surrogate for airfoil flow: technical report
 
-*Generated 2026-12-22 by `src/make_report.py` from the files in `results/`.*
+*Generated 2026-12-24 by `src/make_report.py` from the files in `results/`.*
 
 ## 1. What this project is
 A U-Net trained on the AirfRANS benchmark (Reynolds-averaged Navier–Stokes simulations of flow around airfoils; arXiv:2212.07564)
@@ -22,8 +22,14 @@ browser demo wrap the model. The model is steady: it predicts one time-averaged 
 | Task | Seeds | Test sims | Relative L2, mean of u, v, Cp (%) | u (%) | v (%) | Cp (%) | Inference (ms/sample, batched) |
 |---|---|---|---|---|---|---|---|
 | full | 3 | 200 | 7.68 ± 0.29 | 1.31 ± 0.08 | 10.32 ± 0.39 | 11.41 ± 0.44 | 7.256 ± 1.987 |
+| full, divergence penalty 1 | 3 | 200 | 7.53 ± 0.54 | 1.35 ± 0.06 | 9.71 ± 0.59 | 11.51 ± 1.01 | 4.478 ± 0.958 |
+| full, divergence penalty 10 | 1 | 200 | 7.56 (single run) | 1.47 (single run) | 9.65 (single run) | 11.56 (single run) | 4.908 (single run) |
+| reynolds | 3 | 496 | 10.17 ± 0.25 | 1.58 ± 0.08 | 14.13 ± 0.58 | 14.80 ± 0.36 | 4.998 ± 0.343 |
+| aoa | 3 | 196 | 14.20 ± 0.52 | 2.13 ± 0.06 | 16.15 ± 0.68 | 24.33 ± 0.96 | 5.029 ± 0.647 |
+| reynolds, divergence penalty 1 | 1 | 496 | 9.90 (single run) | 1.73 (single run) | 12.80 (single run) | 15.16 (single run) | 5.020 (single run) |
+| aoa, divergence penalty 1 | 1 | 196 | 14.95 (single run) | 2.26 (single run) | 17.56 (single run) | 25.04 (single run) | 5.554 (single run) |
 
-Mean ± standard deviation over seeds. U-Net base width 16, 100 epochs, trained on the task's training split only.
+Mean ± standard deviation over seeds. U-Net configurations: base width 16 / 100 epochs. Each model is trained on its task's training split only.
 
 ### Model used by the app
 `unet_airfrans_g64_b32_e300.pt` (a wider U-Net, base width 32, trained for longer; 300 epochs per its file name), evaluated once on the same 200 official test simulations: mean relative L2 error **5.02%** (u 1.01%, v 6.53%, Cp 7.52%). It differs from the benchmark models above in size and training length, so the two are not a like-for-like comparison.
@@ -66,7 +72,8 @@ Disagreement between 2 checkpoints (std across models over fluid cells, relative
 | NACA 0040 (very thick) | 30 | 0.069 | 0.090 | 0.87 |
 | camber 12% (above 9%) | 30 | 0.086 | 0.213 | 0.95 |
 
-## 5. Physical sanity check: lift
+## 5. Physical sanity checks
+### 5.1 Lift
 | Shape | Lift-curve slope (per degree) | % of thin-airfoil theory | Cl at 0° | Cl at -5° | Cl at +5° | Cl at +10° | Cl at +15° |
 |---|---|---|---|---|---|---|---|
 | NACA 0012 | 0.091 | 83 | -0.00 | -0.45 | +0.45 | +0.89 | +1.23 |
@@ -76,6 +83,15 @@ Disagreement between 2 checkpoints (std across models over fluid cells, relative
 | NACA 0021 | 0.095 | 87 | -0.01 | -0.47 | +0.47 | +0.92 | +1.31 |
 
 Thin-airfoil theory predicts a slope of 2π per radian = 0.110 per degree. Lift is integrated from the predicted pressure only (no friction drag).
+
+### 5.2 Incompressibility (zero velocity divergence)
+Incompressible flow has zero velocity divergence. Relative divergence = mean |du/dx + dv/dy| divided by mean (|du/dx| + |dv/dy|) over fluid cells away from the body: 0 means the two velocity gradients cancel perfectly, 1 means they are as unbalanced as a pure source or sink. The first row is the grid-interpolated ground truth itself, which is the floor to compare against.
+
+| Source | Mean abs(cell × divergence) | Relative divergence |
+|---|---|---|
+| ground truth (grid-interpolated data) | 0.00041 | 0.049 |
+| bench_reynolds_b16_e100_div1_s0.pt | 0.00210 | 0.243 |
+| bench_reynolds_b16_e100_s0.pt | 0.00297 | 0.322 |
 
 ## 6. Application
 * Streamlit app (`appv2.py`): upload an airfoil image, get the predicted fields, an estimated lift coefficient and a lift curve,

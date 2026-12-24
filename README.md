@@ -23,7 +23,26 @@ All errors are relative L2 errors on the **official, untouched 200-simulation Ai
 * Prediction takes about 5–9 ms per airfoil on a laptop CPU (whole test batch divided by the number of samples; varies from run to run).
 * **Training data was verified, not assumed.** `tools/verify_training_split.py` recomputes the normalisation statistics stored in a checkpoint and shows that the app model was trained on exactly the first 640 simulations of the official training split, so it never saw a test simulation. (How the 300-epoch, base-32 configuration was chosen is not documented, so the three-seed benchmark, which follows the protocol below exactly, is the cleaner estimate of generalisation.)
 * Relative L2 error is an **error metric**, not an accuracy percentage. u/U∞ is close to 1 almost everywhere, so its relative error is small by construction; v/U∞ and Cp are the more demanding channels.
-* **Not yet evaluated:** the extrapolation tasks `reynolds` and `aoa` (unseen Reynolds numbers and angles of attack). `src/run_benchmark.py` supports them.
+
+**Extrapolation to unseen conditions.** AirfRANS defines two harder tasks: `reynolds` (test simulations at Reynolds numbers outside the training range) and `aoa` (test simulations at angles of attack outside the training range). Same protocol and the same base-16 U-Net, three seeds each, evaluated once on each task's official test split:
+
+| Task | Official split (train / test) | Mean relative L2 | u/U∞ | v/U∞ | Cp |
+|---|---|---|---|---|---|
+| `full` (in-distribution) | 800 / 200 | 7.68 ± 0.29% | 1.31 ± 0.08% | 10.32 ± 0.39% | 11.41 ± 0.44% |
+| `reynolds` (unseen Reynolds numbers) | 504 / 496 | 10.17 ± 0.25% | 1.58 ± 0.08% | 14.13 ± 0.58% | 14.80 ± 0.36% |
+| `aoa` (unseen angles of attack) | 804 / 196 | 14.20 ± 0.52% | 2.13 ± 0.06% | 16.15 ± 0.68% | 24.33 ± 0.96% |
+
+(Eighty percent of each training split is used for training and twenty percent for validation.) The error grows when the model leaves its training conditions. On unseen angles of attack, where the training set is about the same size as in the in-distribution task, the mean error is 1.85 times larger and the pressure error reaches 24%. On unseen Reynolds numbers the error is 2.5 points larger, but that task also has fewer training simulations (504), so the effect of extrapolation and of less data are mixed together. The app model was not evaluated on these tasks: the three tasks split the same 1,000 simulations differently, so a model trained on the `full` training split would likely have seen some of their test simulations.
+
+**Does a physics constraint help?** Real incompressible flow has zero velocity divergence, and the AirfRANS data on this grid is nearly divergence-free (relative divergence about 0.05, where 0 is perfect and 1 is as unbalanced as a pure source or sink). The trained networks are less physical: 0.26 to 0.29 in-distribution and 0.32 to 0.37 on the extrapolation tasks. I added an optional training penalty on the discrete divergence of the predicted velocity (`--div-weight`, `src/physics.py`) and tested weight 1:
+
+| Task | Relative divergence, no penalty → penalty | Mean relative L2 error, no penalty → penalty |
+|---|---|---|
+| `full`, 3 seeds | 0.27 → 0.19 | 7.68 ± 0.29% → 7.53 ± 0.54% |
+| `reynolds`, 1 seed | 0.32 → 0.24 | 9.90% → 9.90% |
+| `aoa`, 1 seed | 0.37 → 0.29 | 14.79% → 14.96% |
+
+The penalty makes the predictions about 25–30% more divergence-free, consistently across all three tasks and all three seeds of the `full` task, but at this weight it made no measurable difference to accuracy: every error difference is within seed-to-seed noise. Before running the experiment I decided that a drop of more than about 0.6 points in mean error (two seed standard deviations) would count as an improvement; it was not reached. Only one weight was tested, and the extrapolation comparisons use a single seed.
 
 **Does the model know when it is wrong?** In the three-model ensemble the spread between members tracks the true error (Spearman correlation 0.89 over the test set): the error was 3.0% in the most confident fifth of test cases and 12.6% in the least confident fifth. Using the spread to flag shapes the model was not trained on works only moderately (AUROC between 0.67 and 0.95 depending on the shape).
 
@@ -176,11 +195,21 @@ python tools/verify_training_split.py
 python src/make_report.py
 ```
 
-`run_benchmark.py` is resumable and also accepts `--tasks reynolds aoa` for the extrapolation tests. `make_report.py` writes `REPORT.md` from the result files only, so no number in the report is typed by hand.
+Extrapolation tasks and the physics penalty (the first run of each extrapolation task also converts its data, which takes a few hours):
+
+```bash
+python src/run_benchmark.py --tasks reynolds aoa --seeds 0 1 2 --epochs 100 --base 16
+python src/run_benchmark.py --tasks full reynolds aoa --seeds 0 --epochs 100 --base 16 --div-weight 1
+python tools/divergence_check.py --data data/airfrans_test_g64.npz --checkpoints "results/bench_full_b16_e100_s*.pt" "results/bench_full_b16_e100_div1_s*.pt"
+```
+
+`run_benchmark.py` is resumable: finished runs are skipped. `make_report.py` writes `REPORT.md` from the result files only, so no number in the report is typed by hand.
 
 ## Limitations and responsible interpretation
 
 - The model predicts **2D** fields on a fixed 64 × 64 grid; it does not model a full three-dimensional flow.
+- **Accuracy drops outside the training conditions** (see Results): on unseen angles of attack the mean error was about 1.85 times the in-distribution error, and the pressure error reached 24%.
+- The predicted velocity fields are less divergence-free than the data (relative divergence 0.17 for the app model against 0.05 for the data; 0.26–0.29 for the base-16 models). The optional penalty reduces this by about 25–30% without a measurable accuracy change.
 - Predictions are learned from the coverage and assumptions of the AirfRANS training data. Results for geometries or operating conditions outside that coverage may be unreliable, and the network still returns a confident-looking field for them.
 - The lift coefficient is an estimate from the predicted pressure on a coarse grid (pressure forces only). The app does not calculate drag, stall angle, or structural stability.
 - The network is steady: it has no notion of time. The steady particle animation visualizes paths through one predicted velocity field. The optional time-dependent mode shows vortex shedding, but it comes from a separate low-Reynolds-number solver, not from the network.
@@ -201,10 +230,11 @@ python src/make_report.py
 | `src/run_benchmark.py` | Resumable benchmark over tasks and seeds |
 | `src/ensemble_eval.py` | Ensemble accuracy and uncertainty |
 | `src/aero.py` | Lift coefficient from the predicted pressure |
+| `src/physics.py` | Discrete divergence diagnostics and the optional incompressibility training penalty |
 | `src/live_flow.py` | Live particle animation and the optional time-dependent solver |
 | `src/naca_check.py`, `src/naca_infer.py`, `src/naca_data.py`, `src/naca_train.py` | NACA fit quality check and the small learned NACA estimator |
 | `src/make_report.py` | Generates `REPORT.md` from `results/` |
-| `tools/` | Reproducible checks: lift validation, disagreement probe, training-split verification |
+| `tools/` | Reproducible checks: lift validation, disagreement probe, training-split verification, divergence check |
 | `tests/`, `.github/workflows/tests.yml` | Automated tests (run on every push) |
 | `MODEL_CARD.md` | Intended use, data, metrics and limitations of the model |
 | `docs/NACA_NOTES.md` | Measurements for the NACA fit, shape check and learned NACA estimator |

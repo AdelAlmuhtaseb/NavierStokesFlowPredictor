@@ -1,0 +1,4 @@
+source,mean_abs_cell_divergence,relative_divergence
+ground truth (grid-interpolated data),0.0004098250647075474,0.04857051745057106
+bench_reynolds_b16_e100_div1_s0.pt,0.0020988245960325003,0.24298223853111267
+bench_reynolds_b16_e100_s0.pt,0.0029698193538933992,0.3218275010585785
