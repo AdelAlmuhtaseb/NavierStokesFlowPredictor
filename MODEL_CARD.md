@@ -34,7 +34,8 @@ The ensemble's spread tracks its error (Spearman 0.89): 3.0% error in the most c
 
 ## Known limitations
 * **Error depends strongly on angle of attack.** In an earlier independent-protocol base-16 run, the three-channel error was 12.4% between −5° and 0° and 4.3% between 10° and 15° (`results/diagnostic_report.txt`). Part of this may come from the relative metric itself, which divides by a small number when the flow is nearly symmetric; this has not been separated out.
-* **Extrapolation is untested.** The `reynolds` and `aoa` tasks (unseen Reynolds numbers and angles of attack) have not been evaluated.
+* **Accuracy drops outside the training conditions.** For the base-16 benchmark models (three seeds each, official test splits), the mean relative L2 error was 7.68 ± 0.29% in-distribution, 10.17 ± 0.25% on unseen Reynolds numbers and 14.20 ± 0.52% on unseen angles of attack (pressure error 24.33 ± 0.96%). The app model was not evaluated on these tasks, because its training split overlaps their test sets.
+* **Predictions are less divergence-free than the data.** Relative velocity divergence is 0.17 for the app model and 0.26–0.29 for the base-16 models, against 0.05 for the ground truth on this grid. An optional training penalty (`--div-weight`) reduces it by about 25–30% without a measurable change in accuracy at weight 1.
 * **Out-of-distribution inputs still produce confident-looking fields.** Ensemble spread flags unfamiliar shapes only moderately (AUROC 0.67–0.95 depending on the shape).
 * The 64 × 64 grid resolves boundary layers and surface pressure coarsely. The lift estimate integrates this coarse pressure (pressure forces only; its slope is 83–91% of thin-airfoil theory across five NACA shapes). No drag is predicted.
 * 2D, steady, one family of airfoils at high Reynolds numbers.
