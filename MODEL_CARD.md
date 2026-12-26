@@ -1,45 +1,44 @@
 # Model card: U-Net airfoil flow surrogate
 
 ## Summary
-A convolutional U-Net that predicts the steady, time-averaged flow around a 2D airfoil on a 64 × 64 grid: horizontal velocity u/U∞, vertical velocity v/U∞ and pressure coefficient Cp. It stands in for a Reynolds-averaged Navier–Stokes (RANS) solve. It has no notion of time.
+A convolutional U-Net that predicts the steady, time-averaged flow around a 2D airfoil on a 128 × 128 grid: horizontal velocity u/U∞, vertical velocity v/U∞ and pressure coefficient Cp. It stands in for a Reynolds-averaged Navier–Stokes (RANS) solve. It has no notion of time.
 
 ## Model details
 | | |
 |---|---|
-| Checkpoint used by the app | `results/unet_airfrans_g64_b32_e300.pt` |
+| Checkpoints used by the app | `results/unet_g128_e300_s0.pt`, `s1`, `s2` (predictions averaged) |
 | Architecture | U-Net: convolutions with ReLU, max-pooling, transposed convolutions, no batch normalisation |
-| Width / parameters | base width 32, 1,925,955 parameters |
+| Width / parameters | base width 16, 482,211 parameters per model |
 | Inputs (4 channels) | body mask, cos α, sin α, inlet speed / 100 m/s |
 | Outputs (3 channels) | u/U∞, v/U∞, Cp (normalised with statistics from the training set) |
-| Training | Adam, learning rate 1e-3 with cosine schedule, 300 epochs, loss = mean squared error on normalised outputs over fluid cells |
-| Benchmark models | the same architecture at base width 16 (482,211 parameters), 100 epochs, seeds 0, 1 and 2 |
+| Training | Adam, learning rate 1e-3 with cosine schedule, 300 epochs, mean squared error on normalised outputs over fluid cells, seeds 0, 1 and 2 |
+| Lift | pressure integrated around the body, extrapolated to the surface (weight 0.5) |
 
 ## Intended use
 Teaching, demonstrations, and fast exploration of how pressure and velocity fields change with angle of attack and airfoil shape. **Not** for design sign-off, certification, or any safety-critical decision.
 
 ## Training and evaluation data
 * [AirfRANS](https://airfrans.readthedocs.io/) (arXiv:2212.07564), official `full` task: 800 training and 200 test simulations.
-* The app checkpoint was trained on the first 640 simulations of the official training split. This was verified from the checkpoint's normalisation statistics (`tools/verify_training_split.py`). Test simulations were never used for training.
-* All reported errors are on the official 200-simulation test split.
+* Each model was trained on the first 640 simulations of the official training split. The other 160 were used for validation and for choosing the grid, training length and lift method.
+* Training covers angles of attack of about −5° to 15° and inlet speeds of about 31 to 94 m/s.
 
-## Performance (official test split, relative L2 error over fluid cells)
-| Model | Mean of 3 channels | u/U∞ | v/U∞ | Cp |
-|---|---|---|---|---|
-| App checkpoint (base 32, 300 epochs) | 5.02% | 1.01% | 6.53% | 7.52% |
-| Benchmark, base 16, mean ± std over 3 seeds | 7.68 ± 0.29% | 1.31 ± 0.08% | 10.32 ± 0.39% | 11.41 ± 0.44% |
-| Three-model ensemble of the benchmark seeds | 6.68% | | | |
+## Performance (official test split, single models, mean ± std over 3 seeds)
+| Measure | Value |
+|---|---|
+| Lift coefficient, mean absolute error against CFD pressure lift | 0.037 ± 0.002 |
+| Field error (relative L2), mean of 3 channels | 6.81 ± 0.10% |
+| u/U∞, v/U∞, Cp | 1.11%, 8.22%, 11.11% |
 
-Inference takes about 5–9 ms per airfoil on a laptop CPU (batched; varies by run).
-The ensemble's spread tracks its error (Spearman 0.89): 3.0% error in the most confident fifth of cases versus 12.6% in the least confident fifth.
+Copying the most similar training case gives a lift error of 0.114 and a field error of 16.37%. The three-model average used by the app has not been scored separately on the test set. Predicting all 200 test cases took about 20–36 ms per case on a laptop CPU.
 
 ## Known limitations
-* **Error depends strongly on angle of attack.** In an earlier independent-protocol base-16 run, the three-channel error was 12.4% between −5° and 0° and 4.3% between 10° and 15° (`results/diagnostic_report.txt`). Part of this may come from the relative metric itself, which divides by a small number when the flow is nearly symmetric; this has not been separated out.
-* **Accuracy drops outside the training conditions.** For the base-16 benchmark models (three seeds each, official test splits), the mean relative L2 error was 7.68 ± 0.29% in-distribution, 10.17 ± 0.25% on unseen Reynolds numbers and 14.20 ± 0.52% on unseen angles of attack (pressure error 24.33 ± 0.96%). The app model was not evaluated on these tasks, because its training split overlaps their test sets.
-* **Predictions are less divergence-free than the data.** Relative velocity divergence is 0.17 for the app model and 0.26–0.29 for the base-16 models, against 0.05 for the ground truth on this grid. An optional training penalty (`--div-weight`) reduces it by about 25–30% without a measurable change in accuracy at weight 1.
-* **Out-of-distribution inputs still produce confident-looking fields.** Ensemble spread flags unfamiliar shapes only moderately (AUROC 0.67–0.95 depending on the shape).
-* The 64 × 64 grid resolves boundary layers and surface pressure coarsely. The lift estimate integrates this coarse pressure (pressure forces only; its slope is 83–91% of thin-airfoil theory across five NACA shapes). No drag is predicted.
-* 2D, steady, one family of airfoils at high Reynolds numbers.
-* The optional time-dependent mode in the app is a separate lattice-Boltzmann solver at Reynolds number of about 400. It is not this model.
+* The 128 × 128 grid does not resolve the boundary layer. With the true CFD fields, the grid and lift method still give a lift error of 0.022 on the test set.
+* The 128 × 128 models have **not** been tested on unseen Reynolds numbers or angles of attack. The earlier 64 × 64 models were clearly less accurate there (see the README).
+* Velocity divergence, the thin-airfoil lift-slope check and error versus angle of attack have not been measured for these models.
+* Disagreement between the three models does not guarantee that a prediction is right or wrong.
+* Out-of-range inputs still produce confident-looking fields.
+* Pressure forces only; no drag is predicted. 2D, steady, one family of airfoils.
+* The app's time-dependent mode is a separate lattice-Boltzmann solver at a Reynolds number of about 400. It is not this model.
 
 ## How to reproduce
-See the README ("Reproduce the benchmark, ensemble and report") and `REPORT.md`.
+See "Reproduce the current 128 × 128 results" in the README. `REPORT.md` covers the earlier 64 × 64 experiments.
