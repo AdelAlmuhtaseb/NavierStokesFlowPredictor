@@ -35,7 +35,7 @@ button.on{background:#3b82d6;color:#fff;border-color:#3b82d6}
 <div class="row"><button id="bS" class="on">Speed</button><button id="bP">Pressure (Cp)</button><button id="bX">Pause</button><button id="bR">Restart</button></div>
 <div id="info"></div>
 </div><script>
-const D=__DATA__,G=64,SZ=640,S=D.n,NN=S*S,$=id=>document.getElementById(id);
+const D=__DATA__,G=D.g,SZ=640,S=D.n,NN=S*S,$=id=>document.getElementById(id);
 const U=Float32Array.from(D.u),V=Float32Array.from(D.v),CP=Float32Array.from(D.cp),M=Float32Array.from(D.m),MH=Uint8Array.from(D.h);
 const fc=$('cf').getContext('2d'),tc=$('ct').getContext('2d'),bc=$('cb').getContext('2d');
 let mode='steady',view='speed',paused=false,sMax=1.2,cMin=-1;
@@ -147,7 +147,7 @@ def live_flow_html(
 ) -> str:
     """Self-contained HTML page with the steady (.pt) view and the time-dependent solver view.
 
-    fields: (3, 64, 64) [u/U, v/U, Cp] from predict(); mask: (64, 64) body mask (1 = airfoil);
+    fields: (3, G, G) [u/U, v/U, Cp] from predict(); mask: (G, G) body mask (1 = airfoil);
     component: the full-resolution silhouette (used so the solver sees the exact uploaded shape).
     Row j of every grid is y = -1 + 2j/(n-1); column i is x = -0.5 + 2i/(n-1).
     """
@@ -160,6 +160,7 @@ def live_flow_html(
         "m": (np.asarray(mask) > 0.5).astype(int).ravel().tolist(),
         "h": hires.ravel().tolist(),
         "n": int(hires.shape[0]),
+        "g": int(np.asarray(mask).shape[0]),
         "alpha": float(alpha_deg),
         "re": float(reynolds),
         "label": f"α = {alpha_deg:.1f}° · {inlet_speed:g} m/s",

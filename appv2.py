@@ -20,6 +20,7 @@ from scipy import ndimage
 from src.models import UNet
 from src.aero import THIN_AIRFOIL_SLOPE_PER_DEG, lift_coefficient
 from src.live_flow import live_flow_html
+from src.sweep_flow import sweep_html
 from src.naca_check import assess_fit
 try:
     from src.naca_infer import predict_naca
@@ -29,9 +30,12 @@ except Exception:  # the learned estimate is optional
 # Keep this coordinate window consistent with src/convert_airfrans.py.
 X_MIN, X_MAX = -0.5, 1.5
 Y_MIN, Y_MAX = -1.0, 1.0
-GRID = 64
-PREFERRED_CHECKPOINT = Path("results/unet_airfrans_g64_b32_e300.pt")
-FALLBACK_CHECKPOINT = Path("results/unet_airfrans_g64.pt")
+GRID = 128
+SURFACE_WEIGHT = 0.5  # lift: extrapolate Cp to the wall (chosen on validation data)
+CHECKPOINTS = [Path(f"results/unet_g128_e300_s{seed}.pt") for seed in (0, 1, 2)]
+# Conditions covered by the AirfRANS training data (approximate).
+ALPHA_RANGE = (-5.0, 15.0)
+SPEED_RANGE = (31, 94)
 
 DEVICE = "cuda" if torch.cuda.is_available() else (
     "mps" if torch.backends.mps.is_available() else "cpu"
@@ -472,39 +476,36 @@ def flow_diagram(alpha_deg: float, inlet_speed: float, fit: dict | None) -> str:
     return f"data:image/svg+xml;base64,{encoded}"
 
 
-def find_default_checkpoint() -> Path | None:
-    """Prefer the newer AirfRANS checkpoint; retain the earlier model as fallback."""
-    for candidate in (PREFERRED_CHECKPOINT, FALLBACK_CHECKPOINT):
-        if candidate.is_file():
-            return candidate
-    return None
+def find_checkpoints() -> list[Path]:
+    """The 128-grid models that are present (all of them are averaged)."""
+    return [path for path in CHECKPOINTS if path.is_file()]
 
 
 @st.cache_resource(show_spinner=False)
-def load_model(checkpoint_bytes: bytes, checkpoint_hash: str):
-    """Load and cache the trained project checkpoint."""
+def load_models(checkpoint_blobs: tuple[bytes, ...], checkpoint_hash: str):
+    """Load and cache the trained checkpoints."""
     del checkpoint_hash  # The hash is part of the cache key.
-    try:
-        checkpoint = torch.load(
-            io.BytesIO(checkpoint_bytes), map_location=DEVICE, weights_only=True
-        )
-    except TypeError:
-        checkpoint = torch.load(io.BytesIO(checkpoint_bytes), map_location=DEVICE)
+    loaded = []
+    for blob in checkpoint_blobs:
+        checkpoint = torch.load(io.BytesIO(blob), map_location=DEVICE, weights_only=True)
+        if int(checkpoint["in_ch"]) != 4 or int(checkpoint["out_ch"]) != 3:
+            raise ValueError("This app expects an AirfRANS U-Net checkpoint with 4 inputs and 3 outputs.")
+        model = UNet(
+            in_ch=4, out_ch=3, base=int(checkpoint.get("base", 16)),
+        ).to(DEVICE)
+        model.load_state_dict(checkpoint["state"])
+        model.eval()
+        mean = torch.as_tensor(checkpoint["mean"], dtype=torch.float32, device=DEVICE)
+        std = torch.as_tensor(checkpoint["std"], dtype=torch.float32, device=DEVICE)
+        loaded.append((model, mean, std))
+    return loaded
 
-    if int(checkpoint["in_ch"]) != 4 or int(checkpoint["out_ch"]) != 3:
-        raise ValueError("This app expects the AirfRANS U-Net checkpoint with 4 inputs and 3 outputs.")
 
-    model = UNet(
-        in_ch=int(checkpoint["in_ch"]),
-        out_ch=int(checkpoint["out_ch"]),
-        base=int(checkpoint.get("base", 16)),
-    ).to(DEVICE)
-    model.load_state_dict(checkpoint["state"])
-    model.eval()
-
-    mean = torch.as_tensor(checkpoint["mean"], dtype=torch.float32, device=DEVICE)
-    std = torch.as_tensor(checkpoint["std"], dtype=torch.float32, device=DEVICE)
-    return model, mean, std
+def lift_with_spread(members: np.ndarray, mask: np.ndarray, alpha_deg: float) -> tuple[float, float]:
+    """Mean lift over the models, and their standard deviation (0 for a single model)."""
+    values = [lift_coefficient(fields, mask, alpha_deg, SURFACE_WEIGHT) for fields in members]
+    spread = float(np.std(values, ddof=1)) if len(values) > 1 else 0.0
+    return float(np.mean(values)), spread
 
 
 def sync_device() -> None:
@@ -519,10 +520,9 @@ def predict(
     mask: np.ndarray,
     alpha_deg: float,
     inlet_speed: float,
-    loaded_model,
-) -> tuple[np.ndarray, float]:
+    loaded_models,
+) -> tuple[np.ndarray, float, np.ndarray]:
     """Predict u/U, v/U and Cp for the selected geometry and operating point."""
-    model, mean, std = loaded_model
     alpha = np.deg2rad(alpha_deg)
     inputs = np.stack(
         [
@@ -538,15 +538,12 @@ def predict(
     sync_device()
     start = time.perf_counter()
     with torch.inference_mode():
-        normalized = model(tensor)
-        prediction = normalized * std + mean
+        outputs = [model(tensor) * std + mean for model, mean, std in loaded_models]
     sync_device()
     elapsed_ms = (time.perf_counter() - start) * 1000.0
 
-    fields = prediction.squeeze(0).detach().cpu().numpy()
-    if fields.shape[0] != 3:
-        raise ValueError(f"Expected 3 output channels, but the checkpoint returned {fields.shape[0]}.")
-    return fields, elapsed_ms
+    members = torch.cat(outputs).cpu().numpy()  # (models, 3, GRID, GRID)
+    return members.mean(axis=0), elapsed_ms, members
 
 
 def plot_fields(fields: np.ndarray, mask: np.ndarray):
@@ -754,7 +751,7 @@ def make_flow_animation(
 
 # ------------------------------- Sidebar controls -------------------------------
 
-default_checkpoint = find_default_checkpoint()
+default_checkpoints = find_checkpoints()
 
 with st.sidebar:
     st.markdown(
@@ -797,16 +794,16 @@ with st.sidebar:
     checkpoint_upload = st.file_uploader(
         "Optional checkpoint override",
         type=["pt"],
-        help="Normally leave this empty. AeroLab prefers results/unet_airfrans_g64_b32_e300.pt and falls back to results/unet_airfrans_g64.pt.",
+        help="Normally leave this empty. An uploaded model must have been trained on the 128 grid.",
     )
     if checkpoint_upload is not None:
         st.success("Custom checkpoint selected")
-    elif default_checkpoint is not None:
-        st.success("Project checkpoint detected")
-        st.caption(f"Using {default_checkpoint.as_posix()}")
+    elif default_checkpoints:
+        st.success(f"{len(default_checkpoints)} of {len(CHECKPOINTS)} project checkpoints found")
+        st.caption("Using " + ", ".join(path.name for path in default_checkpoints))
     else:
         st.warning("Checkpoint not found")
-        st.caption("Add the preferred or fallback checkpoint in results/, or upload a compatible .pt file.")
+        st.caption("Add results/unet_g128_e300_s0.pt (and s1, s2), or upload a 128-grid .pt file.")
     st.caption(f"Compute device: {DEVICE.upper()}")
 
 
@@ -822,6 +819,14 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+outside = []
+if not ALPHA_RANGE[0] <= alpha_deg <= ALPHA_RANGE[1]:
+    outside.append(f"angle of attack {alpha_deg:.1f}° (training covers about -5° to 15°)")
+if not SPEED_RANGE[0] <= inlet_speed <= SPEED_RANGE[1]:
+    outside.append(f"inlet velocity {inlet_speed} m/s (training covers about 31 to 94 m/s)")
+if outside:
+    st.warning("Outside the training data: " + "; ".join(outside) + ". Do not trust these predictions.")
 
 input_col, diagram_col = st.columns([0.8, 1.2], gap="medium")
 with input_col:
@@ -852,7 +857,7 @@ with input_col:
 if uploaded_image is None:
     for key in (
         "_prediction_signature", "airfoil_mask", "airfoil_component",
-        "airfoil_fields", "inference_ms", "prediction_conditions",
+        "airfoil_fields", "airfoil_members", "sweep_html", "inference_ms", "prediction_conditions",
         "prediction_error", "airfoil_source_name", "naca_fit", "geometry_fit_error",
         "flow_animation_gif",
     ):
@@ -861,10 +866,11 @@ else:
     image_bytes = uploaded_image.getvalue()
     image_hash = hashlib.sha256(image_bytes).hexdigest()
 
-    checkpoint_bytes = checkpoint_upload.getvalue() if checkpoint_upload is not None else (
-        default_checkpoint.read_bytes() if default_checkpoint is not None else None
-    )
-    checkpoint_hash = hashlib.sha256(checkpoint_bytes).hexdigest() if checkpoint_bytes else "missing"
+    if checkpoint_upload is not None:
+        checkpoint_blobs = (checkpoint_upload.getvalue(),)
+    else:
+        checkpoint_blobs = tuple(path.read_bytes() for path in default_checkpoints)
+    checkpoint_hash = hashlib.sha256(b"".join(checkpoint_blobs)).hexdigest() if checkpoint_blobs else "missing"
 
     # Streamlit reruns the script when a slider changes. This signature makes
     # each distinct geometry/condition/checkpoint combination run exactly once.
@@ -874,6 +880,7 @@ else:
         st.session_state["_prediction_signature"] = signature
         st.session_state.pop("flow_animation_gif", None)
         st.session_state.pop("airfoil_fields", None)
+        st.session_state.pop("sweep_html", None)
         st.session_state.pop("prediction_error", None)
         st.session_state["airfoil_source_name"] = uploaded_image.name
 
@@ -900,16 +907,16 @@ else:
                     st.session_state.pop("naca_cnn", None)
                     st.session_state["geometry_fit_error"] = str(fit_exc)
 
-                if checkpoint_bytes is None:
+                if not checkpoint_blobs:
                     st.session_state["prediction_error"] = (
                         "The geometry is ready, but no trained checkpoint was found. "
-                        "Add results/unet_airfrans_g64_b32_e300.pt (preferred) or "
-                        "results/unet_airfrans_g64.pt (fallback), or upload a compatible checkpoint."
+                        "Add results/unet_g128_e300_s0.pt (and s1, s2), or upload a 128-grid checkpoint."
                     )
                 else:
-                    loaded = load_model(checkpoint_bytes, checkpoint_hash)
-                    fields, inference_ms = predict(mask, alpha_deg, inlet_speed, loaded)
+                    loaded = load_models(checkpoint_blobs, checkpoint_hash)
+                    fields, inference_ms, members = predict(mask, alpha_deg, inlet_speed, loaded)
                     st.session_state["loaded_model"] = loaded
+                    st.session_state["airfoil_members"] = members
                     st.session_state["airfoil_fields"] = fields
                     st.session_state["inference_ms"] = inference_ms
                     st.session_state["prediction_conditions"] = (alpha_deg, inlet_speed)
@@ -976,12 +983,19 @@ else:
             m2.metric("Inlet velocity", f"{conditions[1]} m/s")
             m3.metric("Inference time", f"{st.session_state.get('inference_ms', 0):.2f} ms")
             shape_ok = (st.session_state.get("naca_check") or {}).get("verdict") != "reject"
+            members = st.session_state["airfoil_members"]
+            cl_mean, cl_spread = lift_with_spread(members, mask, conditions[0])
             m4.metric(
                 "Lift coefficient (est.)",
-                f"{lift_coefficient(fields, mask, conditions[0]):.2f}" if shape_ok else "n/a",
-                help="Integrated from the predicted pressure around the body (pressure forces only). "
-                "In checks on five NACA shapes the lift-curve slope was 83-91% of thin-airfoil theory, so treat it as an estimate.",
+                f"{cl_mean:.2f}" if shape_ok else "n/a",
+                help="Integrated from the predicted pressure around the body (pressure forces only), "
+                "averaged over the loaded models. An estimate, not a CFD result.",
             )
+            if shape_ok and len(members) > 1:
+                st.caption(
+                    f"The {len(members)} models differ by about {cl_spread:.3f} in Cl (standard deviation). "
+                    "Close agreement does not guarantee the value is right."
+                )
 
             check = st.session_state.get("naca_check")
             if check is not None and check["verdict"] == "reject":
@@ -1013,7 +1027,7 @@ else:
                     angles = np.arange(-5.0, 15.01, 2.5)
                     cls = np.array(
                         [
-                            lift_coefficient(predict(mask, float(a), conditions[1], loaded_model)[0], mask, float(a))
+                            lift_with_spread(predict(mask, float(a), conditions[1], loaded_model)[2], mask, float(a))[0]
                             for a in angles
                         ]
                     )
@@ -1037,9 +1051,29 @@ else:
                         f"{slope / THIN_AIRFOIL_SLOPE_PER_DEG * 100:.0f}% of thin-airfoil theory ({THIN_AIRFOIL_SLOPE_PER_DEG:.3f})."
                     )
 
+            with st.expander("Angle sweep with your models", expanded=False):
+                st.caption(
+                    "Your models predict the steady flow at each angle from -5° to 15°, at the inlet speed set in the sidebar, "
+                    "and the animation steps through them. It is not flow evolving in time."
+                )
+                if st.session_state.get("loaded_model") is None:
+                    st.info("Load a checkpoint first.")
+                elif st.button("Run angle sweep", key="sweep_button"):
+                    angles = np.arange(-5.0, 15.01, 1.0)
+                    with st.spinner("Predicting the flow at each angle..."):
+                        results = [predict(mask, float(a), conditions[1], st.session_state["loaded_model"]) for a in angles]
+                    sweep_lift = None
+                    if shape_ok:
+                        sweep_lift = [lift_with_spread(r[2], mask, float(a))[0] for r, a in zip(results, angles)]
+                    st.session_state["sweep_html"] = sweep_html(
+                        angles, np.stack([r[0] for r in results]), mask, conditions[1], sweep_lift
+                    )
+                if "sweep_html" in st.session_state:
+                    components.html(st.session_state["sweep_html"], height=1000, scrolling=True)
+
             with st.expander("Animate predicted airflow", expanded=True):
                 st.caption(
-                    "Steady view: particles follow the field predicted by your .pt checkpoint (no time evolution). "
+                    "Steady view: particles follow the field predicted by your .pt checkpoints (no time evolution). "
                     "Time-dependent view: a real Navier–Stokes solver runs live on your shape, so you can watch vortices form."
                 )
                 components.html(
@@ -1169,7 +1203,7 @@ else:
         if "airfoil_mask" in st.session_state:
             mask = st.session_state["airfoil_mask"]
             g1, g2 = st.columns(2)
-            g1.metric("Grid resolution", "64 × 64")
+            g1.metric("Grid resolution", f"{GRID} × {GRID}")
             g2.metric("Body cells", f"{int(mask.sum()):,}")
 
             fig_mask, ax_mask = plt.subplots(figsize=(9, 3.6), facecolor=SURFACE)
@@ -1190,7 +1224,7 @@ else:
             st.pyplot(fig_mask)
             plt.close(fig_mask)
             st.caption(
-                "The uploaded profile is converted into the 64 × 64 body-mask channel. "
+                f"The uploaded profile is converted into the {GRID} × {GRID} body-mask channel. "
                 "The selected angle and inlet speed are supplied as additional model inputs."
             )
         else:

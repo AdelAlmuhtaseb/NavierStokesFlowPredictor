@@ -6,9 +6,9 @@ def test_html_embeds_the_fields_and_both_modes():
     fields = np.zeros((3, 64, 64)); fields[0] = np.nan                 # NaN must never reach the page
     mask = np.zeros((64, 64)); mask[30:34, 16:48] = 1
     html = live_flow_html(fields, mask, 5.0, 50)
-    blob = re.search(r"const D=(\{.*?\}),G=64", html, re.S).group(1)
+    blob = re.search(r"const D=(\{.*?\}),G=D\.g", html, re.S).group(1)
     data = json.loads(blob)                                            # valid JSON, so no NaN token
-    assert len(data["u"]) == 64 * 64 and data["n"] == SOLVER_GRID and len(data["h"]) == SOLVER_GRID ** 2
+    assert data["g"] == 64 and len(data["u"]) == 64 * 64 and data["n"] == SOLVER_GRID and len(data["h"]) == SOLVER_GRID ** 2
     assert "Steady prediction" in html and "Time-dependent" in html
 
 def test_solver_mask_places_the_body_between_x_0_and_x_1():
