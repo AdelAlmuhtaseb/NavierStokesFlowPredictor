@@ -1,0 +1,4 @@
+Official test split, 200 cases
+baseline          lift MAE w=0.5  lift MAE w=0        u        v       Cp     mean
+mean field                0.4944        0.4943    6.20%   98.31%   83.78%   62.76%
+nearest case              0.1143        0.1201    3.53%   22.14%   23.45%   16.37%

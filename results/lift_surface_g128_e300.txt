@@ -1,0 +1,20 @@
+
+160 validation cases: lift error against CFD pressure lift
+
+source                  w  mean abs error   mean bias
+true fields           0.0          0.0303     -0.0257
+true fields           0.5          0.0193     -0.0097
+true fields           1.0          0.0298      0.0064
+
+unet_g128_e300_s0     0.0          0.0370     -0.0220
+unet_g128_e300_s0     0.5          0.0320     -0.0023
+unet_g128_e300_s0     1.0          0.0433      0.0174
+
+unet_g128_e300_s1     0.0          0.0429     -0.0304
+unet_g128_e300_s1     0.5          0.0359     -0.0153
+unet_g128_e300_s1     1.0          0.0448     -0.0001
+
+unet_g128_e300_s2     0.0          0.0410     -0.0252
+unet_g128_e300_s2     0.5          0.0285     -0.0094
+unet_g128_e300_s2     1.0          0.0338      0.0065
+

@@ -24,6 +24,16 @@ Base width 16 (0.48 M parameters), 300 epochs, trained on 640 simulations of the
 
 Field errors (relative L2) are 1.11% for u/U∞, 8.22% for v/U∞ and 11.11% for Cp, with a three-channel average of 6.81 ± 0.10%. **Do not compare field errors across grid sizes:** the 64 × 64 and 128 × 128 errors are measured at different points. Lift can be compared, because both are checked against the same CFD values. The two models differ in grid, width and lift method, so this comparison does not isolate any one change. The app averages the three models; the figures above are for single models.
 
+**Against baselines with no learning** (same 200 test cases, same scoring; `tools/baselines.py`):
+
+| Method | Lift error | u/U∞ | v/U∞ | Cp | Field average |
+|---|---|---|---|---|---|
+| Mean training field | 0.494 | 6.20% | 98.31% | 83.78% | 62.76% |
+| Most similar training case | 0.114 | 3.53% | 22.14% | 23.45% | 16.37% |
+| **Current model** | **0.037** | **1.11%** | **8.22%** | **11.11%** | **6.81%** |
+
+The model's lift error is about a third of that from copying the most similar training case (matched on angle, speed and shape), and its field error is less than half. A different similarity rule could give a stronger or weaker baseline.
+
 **What made the difference** (lift error on the 160 validation simulations, three seeds, base width 16):
 
 | Grid | Epochs | Lift method | Lift error |
