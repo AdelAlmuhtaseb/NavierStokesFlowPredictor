@@ -4,13 +4,43 @@
 
 A research prototype for predicting **two-dimensional airflow around an airfoil** with a neural-network surrogate trained on the [AirfRANS](https://airfrans.readthedocs.io/) dataset (Reynolds-averaged Navier–Stokes simulations; [arXiv:2212.07564](https://arxiv.org/abs/2212.07564)).
 
-**Live browser demo:** <https://adelalmuhtaseb.github.io/NavierStokesFlowPredictor/> runs the trained network in your browser (no server). Pick a NACA shape or upload an airfoil silhouette, move the angle of attack, and the predicted flow, lift estimate and particle animation update.
+**Live browser demo:** <https://adelalmuhtaseb.github.io/NavierStokesFlowPredictor/> runs an earlier 64 × 64 model in your browser (no server). Pick a NACA shape or upload an airfoil silhouette, move the angle of attack, and the predicted flow, lift estimate and particle animation update.
 
 The project also includes **AeroLab Flow Studio**, a Streamlit application that accepts an airfoil silhouette and an operating point, then displays predicted velocity and pressure fields, an estimated lift coefficient and a NACA four-digit fit of the uploaded outline.
 
 > **Scientific scope:** the U-Net predicts fields learned from precomputed CFD examples. It does not run a Navier–Stokes solver for each upload, and its main particle animation visualizes the predicted *steady* velocity field. The app also has a separate, optional **time-dependent mode** that runs a small lattice-Boltzmann solver in the browser on your shape. That mode does **not** use the trained network, runs at a much lower Reynolds number (about 400) than the benchmark data, and is meant for visualization, not engineering numbers.
 
 ## Results at a glance
+
+### Current model: 128 × 128 U-Net
+
+Base width 16 (0.48 M parameters), 300 epochs, trained on 640 simulations of the official `full` training split. Results are on the 200-simulation official test split, mean ± standard deviation over three seeds. Lift is compared with the pressure part of the CFD lift coefficient.
+
+| | Lift coefficient, mean absolute error | Rank correlation |
+|---|---|---|
+| Earlier app model (64 × 64, base 32, 300 epochs, one run) | 0.081 | 0.992 |
+| **Current model, surface pressure extrapolated** | **0.037 ± 0.002** | 0.995 |
+| Current model, without extrapolation | 0.046 ± 0.003 | 0.997 |
+
+Field errors (relative L2) are 1.11% for u/U∞, 8.22% for v/U∞ and 11.11% for Cp, with a three-channel average of 6.81 ± 0.10%. **Do not compare field errors across grid sizes:** the 64 × 64 and 128 × 128 errors are measured at different points. Lift can be compared, because both are checked against the same CFD values. The two models differ in grid, width and lift method, so this comparison does not isolate any one change. The app averages the three models; the figures above are for single models.
+
+**What made the difference** (lift error on the 160 validation simulations, three seeds, base width 16):
+
+| Grid | Epochs | Lift method | Lift error |
+|---|---|---|---|
+| 64 | 100 | first fluid cell | 0.081 ± 0.005 |
+| 128 | 100 | first fluid cell | 0.057 ± 0.004 |
+| 128 | 300 | first fluid cell | 0.040 ± 0.003 |
+| 128 | 300 | extrapolated to the surface | 0.032 ± 0.004 |
+
+* Even with the true CFD fields, the grid and lift method give an error of 0.073 at 64 × 64 and 0.030 at 128 × 128 (first fluid cell). Most of the original lift error came from this, not from the network.
+* Extrapolating the pressure (weight 0.5) was chosen on the validation data. It did not help the less accurate 100-epoch models consistently.
+* An extra signed-distance input, estimated from the body mask, gave no clear improvement (0.060 ± 0.012 against 0.057 ± 0.004, 128 × 128, 100 epochs).
+* These results cover unseen simulations within the training conditions. The 128 × 128 model has **not** been tested on the `reynolds` or `aoa` extrapolation tasks.
+
+### Earlier 64 × 64 experiments
+
+The results from here to the end of this section were measured with the 64 × 64 models.
 
 All errors are relative L2 errors on the **official, untouched 200-simulation AirfRANS test split** (the `full` task), averaged over simulations and over the three outputs.
 
@@ -42,11 +72,11 @@ All errors are relative L2 errors on the **official, untouched 200-simulation Ai
 | `reynolds`, 1 seed | 0.32 → 0.24 | 9.90% → 9.90% |
 | `aoa`, 1 seed | 0.37 → 0.29 | 14.79% → 14.96% |
 
-The penalty makes the predictions about 25–30% more divergence-free, consistently across all three tasks and all three seeds of the `full` task, but at this weight it made no measurable difference to accuracy: every error difference is within seed-to-seed noise. Before running the experiment I decided that a drop of more than about 0.6 points in mean error (two seed standard deviations) would count as an improvement; it was not reached. Only one weight was tested, and the extrapolation comparisons use a single seed.
+The penalty makes the predictions about 25–30% more divergence-free, consistently across all three tasks and all three seeds of the `full` task, but at this weight it made no measurable difference to accuracy: every error difference is within seed-to-seed noise. Before running the experiment I decided that a drop of more than about 0.6 points in mean error (two seed standard deviations) would count as an improvement; it was not reached. Weight 1 was used for the comparisons above. A single run at weight 10 (`full`, seed 0) gave 7.56% against 8.01% without the penalty, which is too little to draw a conclusion. The extrapolation comparisons use a single seed.
 
 **Does the model know when it is wrong?** In the three-model ensemble the spread between members tracks the true error (Spearman correlation 0.89 over the test set): the error was 3.0% in the most confident fifth of test cases and 12.6% in the least confident fifth. Using the spread to flag shapes the model was not trained on works only moderately (AUROC between 0.67 and 0.95 depending on the shape).
 
-**Physical sanity check.** Integrating the predicted pressure around the body gives a lift coefficient. Across five NACA shapes the lift-curve slope is 83–91% of thin-airfoil theory (0.110 per degree), symmetric airfoils give zero lift at 0°, and more camber gives more lift. This counts pressure forces only (no friction drag).
+**Physical sanity check (64 × 64 app model).** Integrating the predicted pressure around the body gives a lift coefficient. Across five NACA shapes the lift-curve slope is 83–91% of thin-airfoil theory (0.110 per degree), symmetric airfoils give zero lift at 0°, and more camber gives more lift. This counts pressure forces only (no friction drag).
 
 ![Lift curves from the trained U-Net](docs/lift_curve.png)
 
@@ -63,11 +93,13 @@ The full write-up, generated from the files in `results/`, is in [REPORT.md](REP
 ### AeroLab Flow Studio (`appv2.py`)
 
 - Upload a side-on airfoil silhouette (PNG, JPG, JPEG or BMP).
-- Set the angle of attack (−10° to 20°) and inlet speed (10–100 m/s).
+- Set the angle of attack (−10° to 20°) and inlet speed (10–100 m/s), with a warning outside the training range (about −5° to 15° and 31–94 m/s).
 - Automatically refresh the prediction when the image or operating point changes.
 - View predicted flow speed, pressure coefficient, horizontal velocity and vertical velocity, with streamlines derived from the predicted velocity field.
 - See an **estimated lift coefficient** for the shape, and compute a **lift curve** (Cl versus angle of attack) next to the thin-airfoil slope.
-- Inspect the 64 × 64 body-mask grid supplied to the model.
+- Run an **angle sweep**: particles move through the steady predictions from −5° to 15°, with the lift curve.
+- See how much the three models disagree about lift.
+- Inspect the 128 × 128 body-mask grid supplied to the model.
 - Watch a **live particle animation** with two modes: the *steady prediction* from the trained network, or the optional *time-dependent solver* described above, where vortices form and shed.
 - View the image-based NACA fit, its geometric error measures and the corresponding equations.
 
@@ -87,7 +119,7 @@ This is a **geometric best-fit calculation performed separately from the U-Net**
 
 ## How the flow model works
 
-The AirfRANS point-cloud data is interpolated onto a regular **64 × 64** grid over:
+The AirfRANS point-cloud data is interpolated onto a regular **128 × 128** grid over:
 
 - x/c from −0.5 to 1.5;
 - y/c from −1.0 to 1.0.
@@ -109,7 +141,7 @@ The displayed flow-speed magnitude is derived from the two predicted velocity co
 
 **speed / U∞ = √[(u / U∞)² + (v / U∞)²]**
 
-The application prefers the checkpoint `results/unet_airfrans_g64_b32_e300.pt` and falls back to `results/unet_airfrans_g64.pt`. A compatible checkpoint can also be selected in the sidebar. The app expects a four-input, three-output AirfRANS U-Net checkpoint.
+The application loads `results/unet_g128_e300_s0.pt`, `s1` and `s2` and averages their predictions. A checkpoint uploaded in the sidebar must have been trained on the 128 × 128 grid.
 
 ## Quick start
 
@@ -135,11 +167,28 @@ Streamlit prints a local address (normally http://localhost:8501) to open in you
 
 For best results, use a **filled, high-contrast airfoil silhouette** on a plain background. The airfoil should be viewed side-on, with its chord horizontal. Crop away labels, axes and other marks. A clean silhouette helps the image-processing step identify the body mask.
 
-The app looks for the preferred checkpoint and then the fallback checkpoint in the `results/` directory. When neither is available, add a compatible `.pt` checkpoint using the optional checkpoint uploader in the sidebar.
+The app uses whichever of the three 128 × 128 checkpoints are in `results/`. When none is available, add a compatible `.pt` checkpoint using the uploader in the sidebar.
 
 ## Training and evaluation
 
 The repository includes scripts for downloading AirfRANS, converting its official splits, training a U-Net or FNO model, and evaluating a saved U-Net checkpoint.
+
+### Reproduce the current 128 × 128 results
+
+```bash
+python src/download.py
+python src/convert_airfrans.py --root data/Dataset --out-dir data --grid 128
+python src/train.py --data data/airfrans_train_g128.npz --epochs 300 --batch 32 --lr 0.001 --sched cosine --base 16 --seed 0 --name unet_g128_e300_s0
+```
+
+Repeat the last command with seeds 1 and 2. `tools/final_test.py` also needs the 64 × 64 test file (`--grid 64`):
+
+```bash
+python tools/final_test.py
+python src/evaluate_airfrans_test.py --data data/airfrans_test_g128.npz --checkpoint results/unet_g128_e300_s0.pt --out results/test_fields_g128_s0.csv
+```
+
+The commands below reproduce the earlier 64 × 64 experiments.
 
 ### 1. Download AirfRANS
 
@@ -207,9 +256,9 @@ python tools/divergence_check.py --data data/airfrans_test_g64.npz --checkpoints
 
 ## Limitations and responsible interpretation
 
-- The model predicts **2D** fields on a fixed 64 × 64 grid; it does not model a full three-dimensional flow.
-- **Accuracy drops outside the training conditions** (see Results): on unseen angles of attack the mean error was about 1.85 times the in-distribution error, and the pressure error reached 24%.
-- The predicted velocity fields are less divergence-free than the data (relative divergence 0.17 for the app model against 0.05 for the data; 0.26–0.29 for the base-16 models). The optional penalty reduces this by about 25–30% without a measurable accuracy change.
+- The model predicts **2D** fields on a fixed 128 × 128 grid, which does not resolve the boundary layer; it does not model a full three-dimensional flow.
+- **Accuracy drops outside the training conditions** (measured with the 64 × 64 models): on unseen angles of attack the mean error was about 1.85 times the in-distribution error, and the pressure error reached 24%.
+- The 64 × 64 models' velocity fields were less divergence-free than the data; the 128 × 128 models have not been checked.
 - Predictions are learned from the coverage and assumptions of the AirfRANS training data. Results for geometries or operating conditions outside that coverage may be unreliable, and the network still returns a confident-looking field for them.
 - The lift coefficient is an estimate from the predicted pressure on a coarse grid (pressure forces only). The app does not calculate drag, stall angle, or structural stability.
 - The network is steady: it has no notion of time. The steady particle animation visualizes paths through one predicted velocity field. The optional time-dependent mode shows vortex shedding, but it comes from a separate low-Reynolds-number solver, not from the network.
@@ -224,11 +273,13 @@ python tools/divergence_check.py --data data/airfrans_test_g64.npz --checkpoints
 | `docs/index.html` | Browser demo (the trained network in JavaScript; served by GitHub Pages) |
 | `src/models.py` | U-Net and Fourier Neural Operator definitions |
 | `src/download.py` | AirfRANS dataset download |
-| `src/convert_airfrans.py` | Conversion of official AirfRANS splits to 64 × 64 grids (`--task` selects the benchmark task) |
+| `src/convert_airfrans.py` | Conversion of official AirfRANS splits to regular grids (`--task` selects the benchmark task) |
 | `src/train.py` | Model training and validation |
 | `src/evaluate_airfrans_test.py` | Independent evaluation on the official test split |
 | `src/run_benchmark.py` | Resumable benchmark over tasks and seeds |
 | `src/ensemble_eval.py` | Ensemble accuracy and uncertainty |
+| `src/sweep_flow.py` | Angle-of-attack sweep animation |
+| `tools/lift_vs_cfd.py`, `tools/lift_surface.py`, `tools/final_test.py` | Lift error against CFD: validation checks and test evaluation |
 | `src/aero.py` | Lift coefficient from the predicted pressure |
 | `src/physics.py` | Discrete divergence diagnostics and the optional incompressibility training penalty |
 | `src/live_flow.py` | Live particle animation and the optional time-dependent solver |
